@@ -1,4 +1,4 @@
-import { Route, Routes, useNavigate, Navigate } from "react-router-dom";
+import { Route, Routes, useNavigate, useLocation, Navigate } from "react-router-dom";
 import { Suspense, lazy, useEffect, useState } from "react";
 
 import IndexPage from "@/pages/index";
@@ -132,6 +132,8 @@ const LoginRoute = () => {
 };
 
 function App() {
+  const location = useLocation();
+
   // 立即设置页面标题（使用已从缓存读取的配置）
   useEffect(() => {
     document.title = siteConfig.name;
@@ -157,8 +159,8 @@ function App() {
   }, []);
 
   return (
-    <ErrorBoundary>
-    <Suspense fallback={<div className="flex items-center justify-center min-h-[60vh] text-sm text-default-400">加载中...</div>}>
+    <ErrorBoundary resetKey={location.pathname}>
+    <Suspense fallback={<div className="flex items-center justify-center min-h-[60vh] text-sm text-default-400"><span>加载中...</span></div>}>
     <Routes>
       <Route path="/" element={<LoginRoute />} />
       <Route 

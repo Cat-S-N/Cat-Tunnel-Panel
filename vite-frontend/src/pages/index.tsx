@@ -121,13 +121,25 @@ export default function IndexPage() {
       .catch(() => {});
   };
 
+  // 安全销毁验证码实例，防止卸载或重复打开时二次移除已脱离的 DOM 节点
+  const destroyTacInstance = (instance?: any) => {
+    const target = instance || tacInstanceRef.current;
+    if (target) {
+      try {
+        target.destroyWindow();
+      } catch {
+        // 忽略第三方验证码重复销毁异常
+      }
+    }
+    if (!instance || instance === tacInstanceRef.current) {
+      tacInstanceRef.current = null;
+    }
+  };
+
   // 清理验证码实例
   useEffect(() => {
     return () => {
-      if (tacInstanceRef.current) {
-        tacInstanceRef.current.destroyWindow();
-        tacInstanceRef.current = null;
-      }
+      destroyTacInstance();
     };
   }, []);
   // 检测是否在WebView中运行，并查询是否开放自助注册及邀请码要求
@@ -196,10 +208,7 @@ export default function IndexPage() {
 
     try {
       // 清理之前的验证码实例
-      if (tacInstanceRef.current) {
-        tacInstanceRef.current.destroyWindow();
-        tacInstanceRef.current = null;
-      }
+      destroyTacInstance();
 
       // 使用axios的baseURL，确保在WebView中使用正确的面板地址
       const baseURL = axios.defaults.baseURL || (import.meta.env.VITE_API_BASE ? `${import.meta.env.VITE_API_BASE}/api/v1/` : '/api/v1/');
@@ -209,12 +218,10 @@ export default function IndexPage() {
         validCaptchaUrl: `${baseURL}captcha/verify`, 
         bindEl: "#captcha-container",
         validSuccess: (res: any, _: any, tac: any) => {
-          
+          form.captchaId = res.data.validToken;
 
-          form.captchaId = res.data.validToken
-
+          destroyTacInstance(tac);
           setShowCaptcha(false);
-          tac.destroyWindow();
           if (isRegisterMode) {
             performRegister(res.data.validToken);
           } else {
@@ -225,8 +232,8 @@ export default function IndexPage() {
           tac.reloadCaptcha();
         },
         btnCloseFun: (_event: any, tac: any) => {
+          destroyTacInstance(tac);
           setShowCaptcha(false);
-          tac.destroyWindow();
           releaseSubmitLock();
         },
         btnRefreshFun: (_event: any, tac: any) => {
@@ -602,9 +609,11 @@ export default function IndexPage() {
                   isDisabled={loading}
                   className="mt-2"
                 >
-                  {loading
-                    ? (showCaptcha ? "验证中..." : (isRegisterMode ? "注册提交中..." : "登录中..."))
-                    : (isRegisterMode ? "立即注册" : "登录")}
+                  <span>
+                    {loading
+                      ? (showCaptcha ? "验证中..." : (isRegisterMode ? "注册提交中..." : "登录中..."))
+                      : (isRegisterMode ? "立即注册" : "登录")}
+                  </span>
                 </Button>
 
                 {registerEnabled && (
@@ -648,7 +657,7 @@ export default function IndexPage() {
                  Powered by <span className="text-gray-500 dark:text-gray-400">Cat Tunnel Panel</span>
                </p>
                <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
-                 v{ isWebView ? siteConfig.app_version : siteConfig.version}
+                 <span>v{isWebView ? siteConfig.app_version : siteConfig.version}</span>
                </p>
              </div>
       

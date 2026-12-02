@@ -129,7 +129,9 @@ const triggerBlobDownload = (blob: Blob, filename: string) => {
   link.download = filename;
   document.body.appendChild(link);
   link.click();
-  document.body.removeChild(link);
+  if (link.parentNode) {
+    link.parentNode.removeChild(link);
+  }
   URL.revokeObjectURL(url);
 };
 

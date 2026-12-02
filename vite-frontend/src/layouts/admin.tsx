@@ -472,7 +472,7 @@ export default function AdminLayout({
                <h1 className="text-sm font-bold text-foreground overflow-hidden whitespace-nowrap">{appName}</h1>
                <div className="flex items-center gap-1.5">
                  <p className="text-xs text-default-500">
-                   v{versionInfo?.panelVersion || siteConfig.version}
+                   <span>v{versionInfo?.panelVersion || siteConfig.version}</span>
                    {versionInfo?.commit && versionInfo.commit !== 'dev' && (
                      <span className="text-default-400">-{versionInfo.commit}</span>
                    )}
@@ -596,7 +596,7 @@ export default function AdminLayout({
              <Dropdown placement="bottom-end">
                <DropdownTrigger>
                  <Button variant="light" className="text-sm font-medium text-foreground">
-                   {username}
+                   <span>{username}</span>
                    <svg className="w-4 h-4 ml-1" fill="currentColor" viewBox="0 0 20 20">
                      <path fillRule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clipRule="evenodd" />
                    </svg>

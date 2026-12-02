@@ -1,12 +1,16 @@
-
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 
 import App from "./App.tsx";
 import { Provider } from "./provider.tsx";
+
 import "@/styles/globals.css";
 import "@/styles/themes.css";
 import { applySkin, savedSkin } from "@/config/skins";
+import { installDomMutationGuard } from "@/utils/dom-guard";
+
+// 在 React 挂载前安装浏览器翻译 / 扩展 DOM 篡改容错守卫，防止 insertBefore / removeChild 崩溃
+installDomMutationGuard();
 
 // 首屏就把皮肤落到 <html>,避免主题闪烁
 applySkin(savedSkin().id);
@@ -17,6 +21,7 @@ window.addEventListener("vite:preloadError", (event) => {
   try {
     const key = "tms_preload_reload_at";
     const last = Number(sessionStorage.getItem(key) || "0");
+
     if (Date.now() - last > 10000) {
       sessionStorage.setItem(key, String(Date.now()));
       window.location.reload();
@@ -31,6 +36,5 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     <Provider>
       <App />
     </Provider>
-  </BrowserRouter>
+  </BrowserRouter>,
 );
-
