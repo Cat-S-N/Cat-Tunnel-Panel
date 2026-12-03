@@ -742,30 +742,44 @@ public class WebSocketServer extends TextWebSocketHandler {
     // 点对点发送消息（支持加密）
     @SneakyThrows
     public static void sendToUser(WebSocketSession socketSession, String message, String nodeSecret) {
-        if (socketSession != null && socketSession.isOpen()) {
-            String sessionId = socketSession.getId();
-            Object lock = sessionLocks.computeIfAbsent(sessionId, k -> new Object());
-            
-            synchronized (lock) {
-                try {
-                    if (socketSession.isOpen()) {
-                        // 如果是节点连接且有密钥，尝试加密消息
-                        String finalMessage = message;
-                        if (nodeSecret != null && !nodeSecret.isEmpty()) {
-                            String type = (String) socketSession.getAttributes().get("type");
-                            if ("1".equals(type)) { // 节点连接
-                                finalMessage = encryptMessageIfPossible(message, nodeSecret);
-                            }
-                        }
-                        socketSession.sendMessage(new TextMessage(finalMessage));
-                    }
-                } catch (Exception e) {
-                    log.info("发送WebSocket消息失败 [sessionId={}]: {}", sessionId, e.getMessage());
-                    cleanupSession(socketSession);
-                }
-            }
-        } else {
+        try {
+            sendToUserStrict(socketSession, message, nodeSecret);
+        } catch (Exception ignored) {
+            // 广播/单向通知保持静默容错，底层连接已在 sendToUserStrict 内清理
+        }
+    }
+
+    /**
+     * 严格发送：若会话已关闭或写出抛出 IOException，立即清理失效会话并向上抛出，
+     * 防止 send_msg 在写端已断的情况下盲等 10 秒超时。
+     */
+    private static void sendToUserStrict(WebSocketSession socketSession, String message, String nodeSecret) throws Exception {
+        if (socketSession == null || !socketSession.isOpen()) {
             cleanupSession(socketSession);
+            throw new java.io.IOException("节点连接已断开");
+        }
+        String sessionId = socketSession.getId();
+        Object lock = sessionLocks.computeIfAbsent(sessionId, k -> new Object());
+
+        synchronized (lock) {
+            try {
+                if (!socketSession.isOpen()) {
+                    cleanupSession(socketSession);
+                    throw new java.io.IOException("节点连接已断开");
+                }
+                String finalMessage = message;
+                if (nodeSecret != null && !nodeSecret.isEmpty()) {
+                    String type = (String) socketSession.getAttributes().get("type");
+                    if ("1".equals(type)) { // 节点连接
+                        finalMessage = encryptMessageIfPossible(message, nodeSecret);
+                    }
+                }
+                socketSession.sendMessage(new TextMessage(finalMessage));
+            } catch (Exception e) {
+                log.info("发送WebSocket消息失败 [sessionId={}]: {}", sessionId, e.getMessage());
+                cleanupSession(socketSession);
+                throw e;
+            }
         }
     }
     
@@ -813,7 +827,7 @@ public class WebSocketServer extends TextWebSocketHandler {
 
         if (!nodeSession.isOpen()) {
             log.info("发送消息失败：节点 {} 连接已断开，清理会话", node_id);
-            nodeSessions.remove(node_id);
+            nodeSessions.remove(node_id, nodeSession);
             sessionLocks.remove(nodeSession.getId());
             GostDto result = new GostDto();
             result.setMsg("节点连接已断开");
@@ -835,16 +849,13 @@ public class WebSocketServer extends TextWebSocketHandler {
             data.put("type", type);
             data.put("data", msg);
             data.put("requestId", requestId);
-            sendToUser(nodeSession, data.toJSONString(), nodeSecret);
+            sendToUserStrict(nodeSession, data.toJSONString(), nodeSecret);
             GostDto result = future.get(10, TimeUnit.SECONDS);
             
             log.info("成功发送消息到节点 {} 并收到响应: {}", node_id, LogRedact.redact(result.getMsg()));
             return result;
             
         } catch (Exception e) {
-            // 清理请求和映射关系
-            pendingRequests.remove(requestId);
-
             GostDto result = new GostDto();
             if (e instanceof java.util.concurrent.TimeoutException) {
                 result.setMsg("等待响应超时");
@@ -854,6 +865,8 @@ public class WebSocketServer extends TextWebSocketHandler {
                 log.info("发送消息到节点 {} 失败: {}", node_id, LogRedact.redact(e.getMessage()), LogRedact.safe(e));
             }
             return result;
+        } finally {
+            pendingRequests.remove(requestId);
         }
     }
 

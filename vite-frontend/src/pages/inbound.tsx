@@ -285,6 +285,13 @@ export default function InboundPage() {
     if (!assignForm.inboundIds || assignForm.inboundIds.length === 0) {
       return toast.error("请至少选择一个协议");
     }
+    if (
+      assignForm.flowGb !== null &&
+      assignForm.flowGb !== undefined &&
+      (!Number.isFinite(assignForm.flowGb) || assignForm.flowGb < 0)
+    ) {
+      return toast.error("流量配额必须为不小于 0 的数字");
+    }
     setAssignLoading(true);
     try {
       const payload: any = {
@@ -295,7 +302,9 @@ export default function InboundPage() {
       if (assignForm.speedId) payload.speedId = assignForm.speedId;
       // 到期直接选日期(当天 23:59:59 截止),比填"多少天"直观,续费也只是把日期往后改
       if (assignForm.expDate) payload.expTime = new Date(`${assignForm.expDate}T23:59:59`).getTime();
-      if (assignForm.flowGb) payload.flow = Math.round(assignForm.flowGb); // 单位 GB(线路配额按 GB 存)
+      if (assignForm.flowGb !== null && assignForm.flowGb !== undefined) {
+        payload.flow = Math.round(assignForm.flowGb); // 单位 GB(线路配额按 GB 存，0 = 不单独限)
+      }
       const res = await assignAllToUser(payload);
       if (res.code === 0) {
         {
@@ -909,9 +918,10 @@ export default function InboundPage() {
             />
             <Input
               type="number"
+              min="0"
               label="这条线路的流量配额(GB,留空=不单独限)"
-              value={assignForm.flowGb ?? ""}
-              onChange={(e) => setAssignForm({ ...assignForm, flowGb: e.target.value ? Number(e.target.value) : null })}
+              value={assignForm.flowGb === null || assignForm.flowGb === undefined ? "" : String(assignForm.flowGb)}
+              onChange={(e) => setAssignForm({ ...assignForm, flowGb: e.target.value.trim() === "" ? null : Number(e.target.value) })}
               description="只算这条线路的用量,超了只停这条,车友其它线路照用;留空则只受账号总流量约束"
             />
           </ModalBody>

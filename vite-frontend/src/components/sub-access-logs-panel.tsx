@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@heroui/button";
 import { Chip } from "@heroui/chip";
 import { Spinner } from "@heroui/spinner";
@@ -74,18 +74,23 @@ export function SubAccessLogsPanel({
   const [pulls24h, setPulls24h] = useState(0);
   const [uniqueIps24h, setUniqueIps24h] = useState(0);
   const [logs, setLogs] = useState<SubAccessLogRow[]>([]);
+  const fetchSeqRef = useRef(0);
 
   useEffect(() => {
+    fetchSeqRef.current += 1;
     setOpen(false);
+    setLoading(false);
     setPulls24h(0);
     setUniqueIps24h(0);
     setLogs([]);
   }, [userId, nodeId]);
 
   const fetchLogs = async () => {
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     try {
       const res = await getSubAccessLogs(userId, nodeId ?? null);
+      if (seq !== fetchSeqRef.current) return;
       if (res.code === 0 && res.data) {
         setPulls24h(Number(res.data.pulls24h || 0));
         setUniqueIps24h(Number(res.data.uniqueIps24h || 0));
@@ -94,9 +99,13 @@ export function SubAccessLogsPanel({
         toast.error(res.msg || "获取订阅拉取记录失败");
       }
     } catch {
-      toast.error("获取订阅拉取记录失败");
+      if (seq === fetchSeqRef.current) {
+        toast.error("获取订阅拉取记录失败");
+      }
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 

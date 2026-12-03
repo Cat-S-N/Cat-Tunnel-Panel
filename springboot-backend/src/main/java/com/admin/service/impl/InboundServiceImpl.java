@@ -394,7 +394,15 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
 
     @Override
     public R getInbounds() {
-        return R.ok(this.list());
+        List<Inbound> list = this.list();
+        if (list != null) {
+            for (Inbound in : list) {
+                if (in != null) {
+                    in.setPrivateKey(null);
+                }
+            }
+        }
+        return R.ok(list);
     }
 
     @Override
@@ -760,6 +768,9 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
      * 报哪条都是误导。用量按线路看面板的「我的订阅」,那里是准的。
      */
     private String buildAggregateSubscription(User u) {
+        if (com.admin.common.utils.AccountLimits.accountBlocked(u, System.currentTimeMillis())) {
+            return "";
+        }
         List<InboundUser> ius = inboundUserMapper.selectList(
                 new QueryWrapper<InboundUser>().eq("user_id", u.getId()));
         List<String> links = new java.util.ArrayList<>();
@@ -847,15 +858,38 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
      * (Clash Verge Rev、ClashMeta)不认 base64 链接列表,贴进去是空的。
      * token 既可能是聚合订阅的,也可能是单条线路的,两种都支持。
      */
+    private static String emptyClashYaml() {
+        StringBuilder empty = new StringBuilder();
+        empty.append("proxies: []").append(System.lineSeparator());
+        empty.append("proxy-groups: []").append(System.lineSeparator());
+        empty.append("rules:").append(System.lineSeparator());
+        empty.append("  - MATCH,DIRECT").append(System.lineSeparator());
+        return empty.toString();
+    }
+
+    private boolean isUserBlockedIfPresent(Long userId, java.util.Map<Long, Boolean> cache, long now) {
+        if (userId == null) {
+            return false;
+        }
+        return cache.computeIfAbsent(userId, uid -> {
+            User owner = userMapper.selectById(uid);
+            return owner != null && com.admin.common.utils.AccountLimits.accountBlocked(owner, now);
+        });
+    }
+
     @Override
     public String buildClashSubscription(String token) {
         if (token == null || token.isEmpty()) {
             return "";
         }
+        long now = System.currentTimeMillis();
         List<InboundUser> ius;
         User aggUser = userMapper.selectOne(
                 new QueryWrapper<User>().eq("all_sub_token", token).last("limit 1"));
         if (aggUser != null) {
+            if (com.admin.common.utils.AccountLimits.accountBlocked(aggUser, now)) {
+                return emptyClashYaml();
+            }
             ius = inboundUserMapper.selectList(new QueryWrapper<InboundUser>().eq("user_id", aggUser.getId()));
         } else {
             ius = inboundUserMapper.selectList(new QueryWrapper<InboundUser>().eq("sub_token", token));
@@ -865,6 +899,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         java.util.Set<String> usedNames = ClashUtil.newNameSet();
         List<Runnable> pendingV6 = new java.util.ArrayList<>();
         java.util.Map<String, Boolean> lineStopped = new HashMap<>();
+        java.util.Map<Long, Boolean> userBlocked = new HashMap<>();
         java.util.Map<Long, Node> nodeCache = new HashMap<>();
         java.util.Map<Long, String> landingNames = new HashMap<>();
         java.util.Map<Long, SubNames.UserNames> namesByUser = new HashMap<>();
@@ -872,6 +907,9 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
 
         for (InboundUser iu : ius) {
             if (iu.getStatus() != null && iu.getStatus() == 0) {
+                continue;
+            }
+            if (aggUser == null && isUserBlockedIfPresent(iu.getUserId(), userBlocked, now)) {
                 continue;
             }
             Inbound in = this.getById(iu.getInboundId());
@@ -916,12 +954,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         if (proxies.isEmpty()) {
             // 空 proxies 的配置 Mihomo 会直接报错。给一条 DIRECT 占位,
             // 至少订阅能导进去,车友看到的是「没有节点」而不是「订阅损坏」。
-            StringBuilder empty = new StringBuilder();
-            empty.append("proxies: []").append(System.lineSeparator());
-            empty.append("proxy-groups: []").append(System.lineSeparator());
-            empty.append("rules:").append(System.lineSeparator());
-            empty.append("  - MATCH,DIRECT").append(System.lineSeparator());
-            return empty.toString();
+            return emptyClashYaml();
         }
         return ClashUtil.buildConfig(proxies);
     }
@@ -1263,16 +1296,21 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         if (aggUser != null) {
             return buildAggregateSubscription(aggUser);
         }
+        long now = System.currentTimeMillis();
         List<InboundUser> ius = inboundUserMapper.selectList(
                 new QueryWrapper<InboundUser>().eq("sub_token", token));
         List<String> links = new java.util.ArrayList<>();
         // 线路停用状态查一次缓存起来:一条订阅里六个协议同属一条线路,
         // 挨个去查线路表纯属浪费。
         java.util.Map<String, Boolean> lineStopped = new HashMap<>();
+        java.util.Map<Long, Boolean> userBlocked = new HashMap<>();
         java.util.Map<Long, SubNames.UserNames> namesByUser = new HashMap<>();
         java.util.Map<Integer, java.util.Optional<Tunnel>> tunnelCache = new HashMap<>();
         for (InboundUser iu : ius) {
             if (iu.getStatus() != null && iu.getStatus() == 0) {
+                continue;
+            }
+            if (isUserBlockedIfPresent(iu.getUserId(), userBlocked, now)) {
                 continue;
             }
             Inbound in = this.getById(iu.getInboundId());
@@ -1842,7 +1880,8 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         if (in == null) {
             return R.err("协议不存在");
         }
-        in.setRemark(remark == null ? "" : remark.trim());
+        String clean = remark == null ? "" : remark.replaceAll("[\\p{Cntrl}\\u2028\\u2029]+", " ").trim();
+        in.setRemark(clean);
         this.updateById(in);
         return R.ok();
     }
@@ -2038,6 +2077,10 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         try {
             if (userId != null && nodeId != null && lineInboundUsers(userId, nodeId, landingId).isEmpty()) {
                 nodeNameStore.deleteUserLine(userId, SubNames.lineKey(nodeId, landingId));
+                InboundLine orphanLine = getLine(userId, nodeId, landingId);
+                if (orphanLine != null && orphanLine.getId() != null) {
+                    inboundLineMapper.deleteById(orphanLine.getId());
+                }
             }
         } catch (Exception e) {
             log.warn("清线路别名失败(不影响原操作): " + e.getMessage());

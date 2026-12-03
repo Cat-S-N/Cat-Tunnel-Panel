@@ -58,6 +58,9 @@ public class ResetFlowAsync {
     @Resource
     AccountPauseStore accountPauseStore;
 
+    private final java.util.concurrent.atomic.AtomicBoolean resetRunning = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final java.util.concurrent.atomic.AtomicBoolean forwardExpiryRunning = new java.util.concurrent.atomic.AtomicBoolean(false);
+
     /**
      * 每天0点执行流量重置任务
      * 查询出用户和隧道的重置流量日期是今天的数据，将上下流量重置为0
@@ -70,6 +73,9 @@ public class ResetFlowAsync {
      */
     @Scheduled(cron = "5 0 0 * * ?")
     public void reset_flow(){
+        if (!resetRunning.compareAndSet(false, true)) {
+            return;
+        }
         log.info("开始执行流量重置任务");
         
         try {
@@ -99,6 +105,8 @@ public class ResetFlowAsync {
             
         } catch (Exception e) {
             log.info("定时任务执行失败", e);
+        } finally {
+            resetRunning.set(false);
         }
     }
 
@@ -108,6 +116,9 @@ public class ResetFlowAsync {
      */
     @Scheduled(cron = "0 * * * * ?")
     public void forwardExpiry() {
+        if (!forwardExpiryRunning.compareAndSet(false, true)) {
+            return;
+        }
         try {
             List<Forward> list = AutoPauseSkips.withoutTreatedAsPaused(forwardService.list(new QueryWrapper<Forward>()
                     .eq("status", 1).isNotNull("exp_time").gt("exp_time", 0).lt("exp_time", new Date().getTime())));
@@ -123,6 +134,8 @@ public class ResetFlowAsync {
             }
         } catch (Exception e) {
             log.info("单条转发到期任务执行失败", e);
+        } finally {
+            forwardExpiryRunning.set(false);
         }
     }
     

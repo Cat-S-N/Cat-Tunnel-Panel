@@ -80,6 +80,10 @@ public class UserTunnelServiceImpl extends ServiceImpl<UserTunnelMapper, UserTun
     @Autowired
     private com.admin.common.task.UserNodeNameStore nodeNameStore;
 
+    @Autowired(required = false)
+    @Lazy
+    private com.admin.common.task.AccountPauseStore accountPauseStore;
+
     // ========== 公共接口实现 ==========
 
     /**
@@ -266,11 +270,9 @@ public class UserTunnelServiceImpl extends ServiceImpl<UserTunnelMapper, UserTun
      * @param tunnelId 隧道ID
      */
     private void removeUserTunnelForwards(Integer userId, Integer tunnelId) {
-        // 查询该用户在该隧道下的所有转发
-        QueryWrapper<Forward> queryWrapper = new QueryWrapper<>();
-        queryWrapper.eq("user_id", userId).eq("tunnel_id", tunnelId);
-
-        List<Forward> userTunnelForwards = forwardService.list(queryWrapper);
+        // 查询该用户在该隧道下的所有转发（排除协议/中转线路自动生成的转发，防止移除手动隧道授权时误删协议线路）
+        List<Forward> userTunnelForwards = ProtocolForwards.listExcluding(forwardService::list,
+                () -> new QueryWrapper<Forward>().eq("user_id", userId).eq("tunnel_id", tunnelId));
 
         if (!userTunnelForwards.isEmpty()) {
             // 获取用户隧道权限信息，用于构建服务名称
@@ -284,6 +286,9 @@ public class UserTunnelServiceImpl extends ServiceImpl<UserTunnelMapper, UserTun
                     // 然后删除数据库记录
                     forwardService.removeById(forward.getId());
                     nodeNameStore.deleteForward(forward.getId());
+                    if (accountPauseStore != null) {
+                        accountPauseStore.remove(forward.getId());
+                    }
 
                 } catch (Exception e) {
                     // 单个转发删除失败，记录错误但继续处理其他转发

@@ -27,6 +27,9 @@ public class WebSocketInterceptor extends HttpSessionHandshakeInterceptor {
     @Resource
     NodeService nodeService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    com.admin.mapper.UserMapper userMapper;
+
     @Override
     public void afterHandshake(ServerHttpRequest request, ServerHttpResponse response, WebSocketHandler wsHandler, Exception ex) {
 
@@ -44,6 +47,9 @@ public class WebSocketInterceptor extends HttpSessionHandshakeInterceptor {
         if (Objects.equals(type, "1")) {
             // 不打印 secret:后端日志谁都能看(docker logs),打出来等于把每台转发机的密钥公开
             log.info("节点连接 type: {} - version: {} - IP: {}", type, version, getClientIp(request));
+            if (secret == null || secret.trim().isEmpty()) {
+                return false;
+            }
             Node node = nodeService.getOne(new QueryWrapper<Node>().eq("secret", secret));
             if (node == null) {
                 log.info("节点验证失败：未找到匹配的secret");
@@ -57,10 +63,23 @@ public class WebSocketInterceptor extends HttpSessionHandshakeInterceptor {
             attributes.put("socks",socks);
             log.info("节点 {} 通过验证，版本: {}", node.getId(), version);
             // 不在这里更新状态，等到连接建立后再统一更新
-        }else {
+        } else {
             boolean b = JwtUtil.validateToken(secret);
             if (!b) return false;
-            attributes.put("id", JwtUtil.getUserIdFromToken(secret));
+            Integer roleId = JwtUtil.getRoleIdFromToken(secret);
+            Long uid = JwtUtil.getUserIdFromToken(secret);
+            if (uid == null || !Integer.valueOf(0).equals(roleId)) {
+                return false;
+            }
+            if (userMapper != null) {
+                com.admin.entity.User u = userMapper.selectById(uid);
+                if (u == null
+                        || com.admin.common.utils.AccountLimits.disabled(u.getStatus())
+                        || !Integer.valueOf(0).equals(u.getRoleId())) {
+                    return false;
+                }
+            }
+            attributes.put("id", uid);
         }
         attributes.put("type", type);
         return true;

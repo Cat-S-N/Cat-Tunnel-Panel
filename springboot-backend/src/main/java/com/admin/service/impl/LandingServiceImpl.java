@@ -149,7 +149,10 @@ public class LandingServiceImpl extends ServiceImpl<LandingMapper, Landing> impl
         if (g == null || !"OK".equals(g.getMsg())) {
             return R.err("经前置机测落地不通:" + (g != null && g.getMsg() != null ? g.getMsg() : "节点无响应/超时"));
         }
-        JSONObject data = JSONObject.parseObject(JSONObject.toJSONString(g.getData()));
+        JSONObject data = g.getData() == null ? null : JSONObject.parseObject(JSONObject.toJSONString(g.getData()));
+        if (data == null) {
+            data = new JSONObject();
+        }
         data.put("type", parsed.type);
         return R.ok(data); // {ok, exitIp, latencyMs, type}
     }

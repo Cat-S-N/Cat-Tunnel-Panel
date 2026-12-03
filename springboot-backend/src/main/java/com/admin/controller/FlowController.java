@@ -170,6 +170,9 @@ public class FlowController extends BaseController {
 
         // 3. 解析为FlowDto列表
         FlowDto flowDataList = JSONObject.parseObject(decryptedData, FlowDto.class);
+        if (flowDataList == null || flowDataList.getN() == null || flowDataList.getN().trim().isEmpty()) {
+            return SUCCESS_RESPONSE;
+        }
         if (Objects.equals(flowDataList.getN(), "web_api")) {
             return SUCCESS_RESPONSE;
         }
@@ -243,6 +246,9 @@ public class FlowController extends BaseController {
             log.debug("记录在用状态失败: {}", e.getMessage());
         }
         String[] serviceIds = parseServiceName(flowDataList.getN());
+        if (serviceIds.length < 3) {
+            return SUCCESS_RESPONSE;
+        }
         String forwardId = serviceIds[0];
         String userId = serviceIds[1];
         String userTunnelId = serviceIds[2];
@@ -417,8 +423,10 @@ public class FlowController extends BaseController {
         if (updatedUser == null) return;
 
         // 检查用户总流量限制
-        long userFlowLimit = updatedUser.getFlow() * BYTES_TO_GB;
-        long userCurrentFlow = updatedUser.getInFlow() + updatedUser.getOutFlow();
+        long userFlowGb = updatedUser.getFlow() == null ? 0L : updatedUser.getFlow();
+        long userFlowLimit = userFlowGb > Long.MAX_VALUE / BYTES_TO_GB ? Long.MAX_VALUE : userFlowGb * BYTES_TO_GB;
+        long userCurrentFlow = (updatedUser.getInFlow() == null ? 0L : updatedUser.getInFlow())
+                + (updatedUser.getOutFlow() == null ? 0L : updatedUser.getOutFlow());
         // 停的判据一字未改。只是在「和 AccountLimits 同义」的情况下记账,账号放开后能拉回来:
         // 账号总流量只在 flow > 0 时记(这条路把 0 当「停」,AccountLimits 当「不限」,记了会停了拉、拉了停)
         if (userFlowLimit < userCurrentFlow) {
@@ -437,7 +445,7 @@ public class FlowController extends BaseController {
         }
 
         // 检查用户状态
-        if (updatedUser.getStatus() != 1) {
+        if (updatedUser.getStatus() != null && updatedUser.getStatus() != 1) {
             pauseAllUserServices(userId, name, AccountPauseStore.REASON_DISABLED);
         }
     }
@@ -459,8 +467,11 @@ public class FlowController extends BaseController {
 
         UserTunnel userTunnel = userTunnelService.getById(userTunnelId);
         if (userTunnel == null) return;
-        long flow = userTunnel.getInFlow() + userTunnel.getOutFlow();
-        if (flow >= userTunnel.getFlow() *  BYTES_TO_GB) {
+        long flow = (userTunnel.getInFlow() == null ? 0L : userTunnel.getInFlow())
+                + (userTunnel.getOutFlow() == null ? 0L : userTunnel.getOutFlow());
+        long tunnelFlowGb = userTunnel.getFlow() == null ? 0L : userTunnel.getFlow();
+        long tunnelFlowLimit = tunnelFlowGb > Long.MAX_VALUE / BYTES_TO_GB ? Long.MAX_VALUE : tunnelFlowGb * BYTES_TO_GB;
+        if (flow >= tunnelFlowLimit) {
             pauseSpecificForward(userTunnel.getTunnelId(), name, userId);
             return;
         }
@@ -470,7 +481,7 @@ public class FlowController extends BaseController {
             return;
         }
 
-        if (userTunnel.getStatus() != 1) {
+        if (userTunnel.getStatus() != null && userTunnel.getStatus() != 1) {
             pauseSpecificForward(userTunnel.getTunnelId(), name, userId);
         }
 
@@ -543,19 +554,23 @@ public class FlowController extends BaseController {
     }
 
     private FlowDto filterFlowData(FlowDto flowDto, Forward forward, int flowType) {
+        long safeD = flowDto.getD() == null || flowDto.getD() < 0 ? 0L : flowDto.getD();
+        long safeU = flowDto.getU() == null || flowDto.getU() < 0 ? 0L : flowDto.getU();
+        flowDto.setD(safeD);
+        flowDto.setU(safeU);
         if (forward != null) {
             Tunnel tunnel = tunnelService.getById(forward.getTunnelId());
             if (tunnel != null) {
-                BigDecimal trafficRatio = tunnel.getTrafficRatio();
+                BigDecimal trafficRatio = tunnel.getTrafficRatio() == null ? BigDecimal.ONE : tunnel.getTrafficRatio();
 
-                BigDecimal originalD = BigDecimal.valueOf(flowDto.getD());
-                BigDecimal originalU = BigDecimal.valueOf(flowDto.getU());
+                BigDecimal originalD = BigDecimal.valueOf(safeD);
+                BigDecimal originalU = BigDecimal.valueOf(safeU);
 
                 BigDecimal newD = originalD.multiply(trafficRatio);
                 BigDecimal newU = originalU.multiply(trafficRatio);
 
-                flowDto.setD(newD.longValue() * flowType);
-                flowDto.setU(newU.longValue() * flowType);
+                flowDto.setD(Math.max(0L, newD.longValue() * flowType));
+                flowDto.setU(Math.max(0L, newU.longValue() * flowType));
             }
         }
         return flowDto;
@@ -565,7 +580,7 @@ public class FlowController extends BaseController {
         int defaultFlowType = 2;
         if (forward == null) return defaultFlowType;
         Tunnel tunnel = tunnelService.getById(forward.getTunnelId());
-        if (tunnel == null) return defaultFlowType;
+        if (tunnel == null || tunnel.getFlow() <= 0) return defaultFlowType;
         return tunnel.getFlow();
     }
 

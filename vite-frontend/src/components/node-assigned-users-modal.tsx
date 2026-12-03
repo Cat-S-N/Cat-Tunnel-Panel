@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter } from "@heroui/modal";
 import { Button } from "@heroui/button";
 import { Chip } from "@heroui/chip";
@@ -78,12 +78,15 @@ export function NodeAssignedUsersModal({
   const [subBase, setSubBase] = useState<string>(window.location.origin);
   const [keyword, setKeyword] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const loadSeqRef = useRef(0);
 
   const load = async () => {
     if (nodeId == null) return;
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     try {
       const [res, sb] = await Promise.all([getNodeUsers(nodeId, landingId ?? null), getSubBase()]);
+      if (seq !== loadSeqRef.current) return;
       setSubBase(sb);
       if (res.code === 0) {
         setItems(Array.isArray(res.data) ? res.data : []);
@@ -91,9 +94,13 @@ export function NodeAssignedUsersModal({
         toast.error(res.msg || "加载已分用户失败");
       }
     } catch {
-      toast.error("加载已分用户失败");
+      if (seq === loadSeqRef.current) {
+        toast.error("加载已分用户失败");
+      }
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -306,13 +313,15 @@ export function NodeAssignedUsersModal({
                           onPress={async () => {
                             const fRaw = prompt(`「${ln.userName}」流量额度(G, 0=不限)`, String(ln.quotaGb ?? 0));
                             if (fRaw === null) return;
-                            const flow = Number(fRaw);
-                            if (!(flow >= 0)) return toast.error("流量要填数字");
+                            if (fRaw.trim() === "") return toast.error("流量要填数字");
+                            const flow = Number(fRaw.trim());
+                            if (!Number.isFinite(flow) || flow < 0) return toast.error("流量要填数字");
                             const leftDays = ln.lineExpTime ? Math.max(0, Math.ceil((ln.lineExpTime - Date.now()) / 86400000)) : 0;
                             const dRaw = prompt("还有多少天到期(0=永久)", String(leftDays));
                             if (dRaw === null) return;
-                            const days = Number(dRaw);
-                            if (!(days >= 0)) return toast.error("天数要填数字");
+                            if (dRaw.trim() === "") return toast.error("天数要填数字");
+                            const days = Number(dRaw.trim());
+                            if (!Number.isFinite(days) || days < 0) return toast.error("天数要填数字");
                             const res = await updateLine(ln.userId, ln.nodeId, ln.landingId ?? null, {
                               flow,
                               expTime: days > 0 ? Date.now() + days * 86400000 : 0,

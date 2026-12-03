@@ -143,6 +143,14 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     private ImageCaptchaApplication application;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Lazy
+    private com.admin.mapper.InboundMapper inboundMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Lazy
+    private InboundService inboundService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.admin.common.utils.AuditLogStore auditLogStore;
 
     // ========== 公共接口实现 ==========
@@ -1050,14 +1058,38 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         // 2. 删除用户隧道权限
         deleteUserTunnelPermissions(userId);
 
-        // 3. 删除协议/中转的分配记录和线路记录。
+        // 3. 删除协议/中转的分配记录和线路记录，并重推受影响节点的 sing-box 配置以移除已删用户的凭据。
         //    不删的话订阅 token、配额、到期这些会一直留在库里变成孤儿数据,
         //    「我的订阅」「用户订阅线路」那些查询也会读到已经不存在的人。
+        java.util.Set<Long> affectedNodeIds = new java.util.LinkedHashSet<>();
         try {
+            if (inboundMapper != null && inboundService != null) {
+                List<InboundUser> assigned = inboundUserMapper.selectList(
+                        new QueryWrapper<InboundUser>().eq("user_id", userId));
+                if (assigned != null) {
+                    for (InboundUser iu : assigned) {
+                        if (iu != null && iu.getInboundId() != null) {
+                            Inbound in = inboundMapper.selectById(iu.getInboundId());
+                            if (in != null && in.getNodeId() != null) {
+                                affectedNodeIds.add(in.getNodeId());
+                            }
+                        }
+                    }
+                }
+            }
             inboundUserMapper.delete(new QueryWrapper<InboundUser>().eq("user_id", userId));
             inboundLineMapper.delete(new QueryWrapper<InboundLine>().eq("user_id", userId));
         } catch (Exception e) {
-            System.err.println("删除用户的协议分配/线路记录失败，用户ID: " + userId + ", 错误: " + e.getMessage());
+            log.warn("删除用户的协议分配/线路记录失败，用户ID: {}, 错误: {}", userId, e.getMessage());
+        }
+        if (inboundService != null && !affectedNodeIds.isEmpty()) {
+            for (Long nid : affectedNodeIds) {
+                try {
+                    inboundService.pushNodeConfig(nid);
+                } catch (Exception e) {
+                    log.warn("删除用户 {} 后重推节点 {} sing-box 配置失败(不影响删除): {}", userId, nid, e.getMessage());
+                }
+            }
         }
 
         // 4. 车友节点名(线路别名 / 协议名 / 转发名)

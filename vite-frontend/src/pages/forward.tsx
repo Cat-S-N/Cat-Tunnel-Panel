@@ -562,10 +562,10 @@ export default function ForwardPage() {
     setForm({
       id: forward.id,
       userId: forward.userId,
-      name: forward.name,
+      name: forward.name || '',
       tunnelId: forward.tunnelId,
       inPort: forward.inPort,
-      remoteAddr: forward.remoteAddr.split(',').join('\n'),
+      remoteAddr: (forward.remoteAddr || '').split(',').join('\n'),
       interfaceName: forward.interfaceName || '',
       strategy: forward.strategy || 'fifo',
       expTime: forward.expTime ?? null,
@@ -665,11 +665,11 @@ export default function ForwardPage() {
       
       let res;
       if (isEdit) {
-        // 更新时确保包含必要字段
+        // 更新时确保包含必要字段（若编辑时清空了名称，与新建保持一致自动补齐）
         const updateData = {
           id: form.id,
           userId: form.userId,
-          name: form.name,
+          name: form.name.trim() || autoForwardName(),
           tunnelId: form.tunnelId,
           inPort: form.inPort,
           remoteAddr: processedRemoteAddr,
@@ -1336,11 +1336,7 @@ export default function ForwardPage() {
 
   // 可拖拽的转发卡片组件
   const SortableForwardCard = ({ forward }: { forward: Forward }) => {
-    // 确保 forward 对象有效
-    if (!forward || !forward.id) {
-      return null;
-    }
-
+    const hasValidId = Boolean(forward && forward.id);
     const {
       attributes,
       listeners,
@@ -1348,7 +1344,12 @@ export default function ForwardPage() {
       transform,
       transition,
       isDragging,
-    } = useSortable({ id: forward.id });
+    } = useSortable({ id: forward?.id ?? 0, disabled: !hasValidId });
+
+    // 确保 forward 对象有效（置于 Hook 调用之后以严格遵守 Rules of Hooks）
+    if (!hasValidId) {
+      return null;
+    }
 
     const style = {
       transform: transform ? CSS.Transform.toString(transform) : undefined,

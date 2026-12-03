@@ -167,10 +167,13 @@ public class LandingUtil {
     }
 
     private static JSONObject buildSocks(String host, String port, String user, String pass) {
+        if (isBlank(host)) {
+            throw new IllegalArgumentException("落地链接缺少主机地址");
+        }
         JSONObject o = new JSONObject();
         o.put("type", "socks");
-        o.put("server", host);
-        o.put("server_port", Integer.parseInt(port.trim()));
+        o.put("server", host.trim());
+        o.put("server_port", parseValidPort(port));
         o.put("version", "5");
         if (user != null && !user.isEmpty()) {
             o.put("username", user);
@@ -214,7 +217,7 @@ public class LandingUtil {
         JSONObject o = new JSONObject();
         o.put("type", "http");
         o.put("server", hp[0]);
-        o.put("server_port", Integer.parseInt(hp[1].trim()));
+        o.put("server_port", parseValidPort(hp[1]));
         if (user != null && !user.isEmpty()) {
             o.put("username", user);
             o.put("password", pass == null ? "" : pass);
@@ -251,6 +254,7 @@ public class LandingUtil {
             String dec = tryBase64(body);
             if (dec == null) throw new IllegalArgumentException("ss 链接无法解码");
             int a2 = dec.lastIndexOf('@');
+            if (a2 <= 0) throw new IllegalArgumentException("ss 链接格式不正确");
             String mp = dec.substring(0, a2);
             String[] m = mp.split(":", 2);
             method = m[0];
@@ -262,7 +266,7 @@ public class LandingUtil {
         JSONObject o = new JSONObject();
         o.put("type", "shadowsocks");
         o.put("server", host);
-        o.put("server_port", Integer.parseInt(port));
+        o.put("server_port", parseValidPort(port));
         o.put("method", method);
         o.put("password", password);
         return o;
@@ -275,10 +279,14 @@ public class LandingUtil {
         String dec = tryBase64(b);
         if (dec == null) throw new IllegalArgumentException("vmess 链接无法解码");
         JSONObject v = JSON.parseObject(dec);
+        if (v == null || isBlank(v.getString("add"))) {
+            throw new IllegalArgumentException("vmess 链接缺少服务器地址");
+        }
+        int serverPort = parseValidPort(v.getString("port"));
         JSONObject o = new JSONObject();
         o.put("type", "vmess");
-        o.put("server", v.getString("add"));
-        o.put("server_port", toInt(v.getString("port"), 0));
+        o.put("server", v.getString("add").trim());
+        o.put("server_port", serverPort);
         o.put("uuid", v.getString("id"));
         o.put("security", isBlank(v.getString("scy")) ? "auto" : v.getString("scy"));
         o.put("alter_id", toInt(v.getString("aid"), 0));
@@ -286,7 +294,7 @@ public class LandingUtil {
         String host = v.getString("host");
         String sni = v.getString("sni");
         if ("tls".equalsIgnoreCase(tls)) {
-            o.put("tls", tlsBlock(isBlank(sni) ? (isBlank(host) ? v.getString("add") : host) : sni, null, null, null));
+            o.put("tls", tlsBlock(isBlank(sni) ? (isBlank(host) ? v.getString("add").trim() : host) : sni, null, null, null));
         }
         JSONObject tr = transport(v.getString("net"), v.getString("path"), host);
         if (tr != null) o.put("transport", tr);
@@ -304,13 +312,14 @@ public class LandingUtil {
             body = body.substring(0, qi);
         }
         int at = body.lastIndexOf('@');
+        if (at <= 0) throw new IllegalArgumentException("vless 链接缺少用户凭证(@)");
         String uuid = urlDecode(body.substring(0, at));
         String[] hp = splitHostPort(body.substring(at + 1));
 
         JSONObject o = new JSONObject();
         o.put("type", "vless");
         o.put("server", hp[0]);
-        o.put("server_port", Integer.parseInt(hp[1]));
+        o.put("server_port", parseValidPort(hp[1]));
         o.put("uuid", uuid);
         String flow = q.get("flow");
         if (!isBlank(flow)) o.put("flow", flow);
@@ -339,13 +348,14 @@ public class LandingUtil {
             body = body.substring(0, qi);
         }
         int at = body.lastIndexOf('@');
+        if (at <= 0) throw new IllegalArgumentException("trojan 链接缺少密码(@)");
         String password = urlDecode(body.substring(0, at));
         String[] hp = splitHostPort(body.substring(at + 1));
 
         JSONObject o = new JSONObject();
         o.put("type", "trojan");
         o.put("server", hp[0]);
-        o.put("server_port", Integer.parseInt(hp[1]));
+        o.put("server_port", parseValidPort(hp[1]));
         o.put("password", password);
         String sni = firstNonBlank(q.get("sni"), q.get("peer"), hp[0]);
         o.put("tls", tlsBlock(sni, firstNonBlank(q.get("fp"), "chrome"), null, null));
@@ -365,13 +375,14 @@ public class LandingUtil {
             body = body.substring(0, qi);
         }
         int at = body.lastIndexOf('@');
+        if (at <= 0) throw new IllegalArgumentException("hysteria2 链接缺少密码(@)");
         String password = urlDecode(body.substring(0, at));
         String[] hp = splitHostPort(body.substring(at + 1));
 
         JSONObject o = new JSONObject();
         o.put("type", "hysteria2");
         o.put("server", hp[0]);
-        o.put("server_port", Integer.parseInt(hp[1]));
+        o.put("server_port", parseValidPort(hp[1]));
         o.put("password", password);
         String sni = firstNonBlank(q.get("sni"), q.get("peer"), hp[0]);
         o.put("tls", tlsBlock(sni, null, null, null));
@@ -461,16 +472,49 @@ public class LandingUtil {
     }
 
     private static String[] splitHostPort(String hp) {
+        if (hp == null || hp.trim().isEmpty()) {
+            throw new IllegalArgumentException("缺少主机与端口");
+        }
+        hp = hp.trim();
         // 支持 [ipv6]:port
         if (hp.startsWith("[")) {
             int rb = hp.indexOf(']');
-            String host = hp.substring(1, rb);
-            String port = hp.substring(hp.indexOf(':', rb) + 1);
+            if (rb <= 1) {
+                throw new IllegalArgumentException("IPv6 地址格式不正确:" + hp);
+            }
+            int colon = hp.indexOf(':', rb);
+            if (colon != rb + 1 || colon + 1 >= hp.length()) {
+                throw new IllegalArgumentException("缺少端口:" + hp);
+            }
+            String host = hp.substring(1, rb).trim();
+            String port = hp.substring(colon + 1).trim();
+            parseValidPort(port);
             return new String[]{host, port};
         }
         int c = hp.lastIndexOf(':');
-        if (c < 0) throw new IllegalArgumentException("缺少端口:" + hp);
-        return new String[]{hp.substring(0, c), hp.substring(c + 1)};
+        if (c <= 0 || c + 1 >= hp.length()) {
+            throw new IllegalArgumentException("缺少端口:" + hp);
+        }
+        String host = hp.substring(0, c).trim();
+        String port = hp.substring(c + 1).trim();
+        parseValidPort(port);
+        return new String[]{host, port};
+    }
+
+    private static int parseValidPort(String portStr) {
+        if (portStr == null || portStr.trim().isEmpty()) {
+            throw new IllegalArgumentException("落地链接的端口不对");
+        }
+        final int port;
+        try {
+            port = Integer.parseInt(portStr.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("落地链接的端口不对");
+        }
+        if (port < 1 || port > 65535) {
+            throw new IllegalArgumentException("落地链接的端口必须在 1-65535 范围内");
+        }
+        return port;
     }
 
     private static Map<String, String> parseQuery(String q) {

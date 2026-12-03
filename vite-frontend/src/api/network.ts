@@ -56,6 +56,18 @@ const AUTH_EXPIRED_DEBOUNCE_MS = 1500;
 const AUTH_EXPIRED_TOAST_ID = 'network-auth-expired';
 let lastAuthExpiredAt = 0;
 let authRedirectTimer: number | null = null;
+const pendingAuthResolvers: Array<(res: ApiResponse<any>) => void> = [];
+
+function flushPendingAuthResolvers(reason?: string) {
+  while (pendingAuthResolvers.length > 0) {
+    const resolve = pendingAuthResolvers.shift();
+    resolve?.({
+      code: 401,
+      msg: reason || '登录状态已过期，请重新登录',
+      data: null,
+    });
+  }
+}
 
 function stripQuery(path: string): string {
   const idx = path.indexOf('?');
@@ -74,7 +86,7 @@ function clearAuthStorage() {
 }
 
 /**
- * 处理 token 失效逻辑，对并发 401 在 1.5s 窗口内防抖去重。
+ * 处理 token 失效逻辑，对并发 401 在 1.5s 窗口内防抖去重提示，并确保受保护路由始终调度跳转。
  * 返回 true 表示受保护页即将整页跳转到登录页，调用方可不再额外弹出重复错误。
  */
 function handleTokenExpired(reason?: string): boolean {
@@ -94,14 +106,18 @@ function handleTokenExpired(reason?: string): boolean {
     toast.error(reason || '登录状态已过期，请重新登录', {
       id: AUTH_EXPIRED_TOAST_ID,
     });
-    if (authRedirectTimer === null) {
-      authRedirectTimer = window.setTimeout(() => {
-        authRedirectTimer = null;
-        if (!isPublicPathname(window.location.pathname)) {
-          window.location.href = '/';
-        }
-      }, 150);
-    }
+  }
+
+  if (authRedirectTimer === null) {
+    authRedirectTimer = window.setTimeout(() => {
+      authRedirectTimer = null;
+      if (!isPublicPathname(window.location.pathname)) {
+        window.location.href = '/';
+      } else {
+        // 若定时器触发前前端已自行切回公开页而未发生整页刷新，结算挂起的 Promise 防止调用方永久悬挂
+        flushPendingAuthResolvers(reason);
+      }
+    }, 150);
   }
 
   return true;
@@ -503,11 +519,21 @@ const Network = {
     options?: RequestOptions,
   ): Promise<ApiResponse<T>> {
     return new Promise((resolve) => {
-      sendRequest<T>('get', path, data, options).then((res) => {
-        if (res !== null) {
-          resolve(res);
-        }
-      });
+      sendRequest<T>('get', path, data, options)
+        .then((res) => {
+          if (res !== null) {
+            resolve(res);
+          } else {
+            pendingAuthResolvers.push(resolve);
+          }
+        })
+        .catch(() => {
+          resolve({
+            code: -1,
+            msg: '网络请求失败，请稍后重试',
+            data: null as T,
+          });
+        });
     });
   },
 
@@ -517,11 +543,21 @@ const Network = {
     options?: RequestOptions,
   ): Promise<ApiResponse<T>> {
     return new Promise((resolve) => {
-      sendRequest<T>('post', path, data, options).then((res) => {
-        if (res !== null) {
-          resolve(res);
-        }
-      });
+      sendRequest<T>('post', path, data, options)
+        .then((res) => {
+          if (res !== null) {
+            resolve(res);
+          } else {
+            pendingAuthResolvers.push(resolve);
+          }
+        })
+        .catch(() => {
+          resolve({
+            code: -1,
+            msg: '网络请求失败，请稍后重试',
+            data: null as T,
+          });
+        });
     });
   },
 };

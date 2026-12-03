@@ -122,11 +122,11 @@ export default function DashboardPage() {
     let hasNotification = false;
     
     // 检查主账户有效期
-    if (userInfo.expTime) {
+    if (userInfo.expTime && Number(userInfo.expTime) !== 0) {
       const expDate = new Date(userInfo.expTime);
       const now = new Date();
       
-      if (!isNaN(expDate.getTime()) && expDate > now) {
+      if (!isNaN(expDate.getTime())) {
         const diffTime = expDate.getTime() - now.getTime();
         const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
         
@@ -161,11 +161,11 @@ export default function DashboardPage() {
     
     // 检查隧道有效期
     tunnels.forEach(tunnel => {
-      if (tunnel.expTime) {
+      if (tunnel.expTime && Number(tunnel.expTime) !== 0) {
         const expDate = new Date(tunnel.expTime);
         const now = new Date();
         
-        if (!isNaN(expDate.getTime()) && expDate > now) {
+        if (!isNaN(expDate.getTime())) {
           const diffTime = expDate.getTime() - now.getTime();
           const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
           

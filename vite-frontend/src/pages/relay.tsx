@@ -88,7 +88,11 @@ export default function RelayPage() {
   });
   const [addProtoLoading, setAddProtoLoading] = useState(false);
 
+  const [deletingInboundId, setDeletingInboundId] = useState<number | null>(null);
+  const [clearingLineKey, setClearingLineKey] = useState<string | null>(null);
+
   const handleAssignSelf = async (nodeId: number, landingId: any, lineName?: string) => {
+    if (selfLoading !== null) return;
     const key = `${nodeId}-${landingId}`;
     setSelfLoading(key);
     setSelfLineName(lineName || "");
@@ -110,8 +114,9 @@ export default function RelayPage() {
       }
     } catch (e) {
       toast.error("开通失败");
+    } finally {
+      setSelfLoading(null);
     }
-    setSelfLoading(null);
   };
 
   const openAddProto = (n: any, landingId: any, landingName: string) => {
@@ -208,6 +213,7 @@ export default function RelayPage() {
   const landingById = (id: any) => landings.find((l) => l.id === id);
 
   const handleTest = async () => {
+    if (testLoading || buildLoading) return;
     if (!buildForm.nodeId) return toast.error("先选前置机(要经它测落地)");
     if (!buildForm.link) return toast.error("先粘贴落地链接");
     setTestLoading(true);
@@ -224,11 +230,13 @@ export default function RelayPage() {
       }
     } catch (e) {
       toast.error("测试失败");
+    } finally {
+      setTestLoading(false);
     }
-    setTestLoading(false);
   };
 
   const handleBuild = async () => {
+    if (buildLoading) return;
     if (!buildForm.nodeId) return toast.error("请选择前置机");
     if (!buildForm.link) return toast.error("请粘贴落地链接");
     setBuildLoading(true);
@@ -242,8 +250,9 @@ export default function RelayPage() {
       loadAll(); // 真失败也刷,列表要回到面板真实的样子
     } catch (e) {
       toast.error("搭建失败");
+    } finally {
+      setBuildLoading(false);
     }
-    setBuildLoading(false);
   };
 
   const openNodeAssign = (n: any, landingId: any, landingName: string, lineInbounds: any[]) => {
@@ -276,9 +285,17 @@ export default function RelayPage() {
   };
 
   const handleNodeAssign = async () => {
+    if (assignLoading) return;
     if (!assignForm.userId) return toast.error("请选择车友");
     if (!assignForm.inboundIds || assignForm.inboundIds.length === 0) {
       return toast.error("请至少选择一个协议");
+    }
+    if (
+      assignForm.flowGb !== null &&
+      assignForm.flowGb !== undefined &&
+      (!Number.isFinite(assignForm.flowGb) || assignForm.flowGb < 0)
+    ) {
+      return toast.error("流量配额必须为不小于 0 的数字");
     }
     setAssignLoading(true);
     try {
@@ -292,7 +309,9 @@ export default function RelayPage() {
       if (assignForm.speedId) payload.speedId = assignForm.speedId;
       // 到期直接选日期(当天 23:59:59 截止),续费就是把日期往后改
       if (assignForm.expDate) payload.expTime = new Date(`${assignForm.expDate}T23:59:59`).getTime();
-      if (assignForm.flowGb) payload.flow = Math.round(assignForm.flowGb); // 单位 GB(线路配额按 GB 存)
+      if (assignForm.flowGb !== null && assignForm.flowGb !== undefined) {
+        payload.flow = Math.round(assignForm.flowGb); // 单位 GB(线路配额按 GB 存，0 = 不单独限)
+      }
       const res = await assignAllToUser(payload);
       if (res.code === 0) {
         {
@@ -312,30 +331,47 @@ export default function RelayPage() {
       }
     } catch (e) {
       toast.error("分配失败");
+    } finally {
+      setAssignLoading(false);
     }
-    setAssignLoading(false);
   };
 
   const handleDeleteInbound = async (ib: any, labelPrefix: string) => {
+    if (deletingInboundId !== null || clearingLineKey !== null) return;
     const label = `${protoLabel(ib.protocol)}${ib.remark ? ` (${ib.remark})` : ""}`;
     if (!window.confirm(`确定删除「${labelPrefix}」上的单个协议【${label}】？\n（该协议已分配的用户转发会一并清理，其它协议不受影响）`)) return;
-    const res = await deleteInbound(ib.id);
-    if (res.code === 0) {
-      toast.success(`已删除协议 ${label}`);
-      loadAll();
-    } else {
-      toast.error(res.msg || "删除失败");
+    setDeletingInboundId(ib.id);
+    try {
+      const res = await deleteInbound(ib.id);
+      if (res.code === 0) {
+        toast.success(`已删除协议 ${label}`);
+        loadAll();
+      } else {
+        toast.error(res.msg || "删除失败");
+      }
+    } catch {
+      toast.error("删除失败，请重试");
+    } finally {
+      setDeletingInboundId(null);
     }
   };
 
   const handleClearNode = async (nodeId: number, nodeName: string, landingId: any, landingName: string) => {
+    if (clearingLineKey !== null || deletingInboundId !== null) return;
     if (!window.confirm(`确定清空「${nodeName} → ${landingName}」这条中转?(连带其转发/用户;直连和其它落地不受影响)`)) return;
-    const res = await deleteInboundsByNode(nodeId, true, landingId);
-    if (res.code === 0) {
-      toast.success("已清空该条中转");
-      loadAll();
-    } else {
-      toast.error(res.msg || "清空失败");
+    setClearingLineKey(`${nodeId}-${landingId ?? ""}`);
+    try {
+      const res = await deleteInboundsByNode(nodeId, true, landingId);
+      if (res.code === 0) {
+        toast.success("已清空该条中转");
+        loadAll();
+      } else {
+        toast.error(res.msg || "清空失败");
+      }
+    } catch {
+      toast.error("清空失败，请重试");
+    } finally {
+      setClearingLineKey(null);
     }
   };
 
@@ -706,9 +742,10 @@ export default function RelayPage() {
             />
             <Input
               type="number"
+              min="0"
               label="这条中转的流量配额(GB,留空=不单独限)"
-              value={assignForm.flowGb ?? ""}
-              onChange={(e) => setAssignForm({ ...assignForm, flowGb: e.target.value ? Number(e.target.value) : null })}
+              value={assignForm.flowGb === null || assignForm.flowGb === undefined ? "" : String(assignForm.flowGb)}
+              onChange={(e) => setAssignForm({ ...assignForm, flowGb: e.target.value.trim() === "" ? null : Number(e.target.value) })}
               description="中转走落地流量成本高,建议单独设:超了只停这条中转,车友的直连线路照用"
             />
           </ModalBody>

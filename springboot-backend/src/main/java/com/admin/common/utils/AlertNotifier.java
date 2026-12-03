@@ -57,6 +57,11 @@ public class AlertNotifier {
             new ThreadPoolExecutor.DiscardOldestPolicy()
     );
 
+    @javax.annotation.PreDestroy
+    public void shutdown() {
+        executor.shutdown();
+    }
+
     /** 每 30 秒检查一次节点在线状态与线路状态变化 */
     @Scheduled(fixedDelay = 30_000, initialDelay = 20_000)
     public void checkStatusTransitions() {

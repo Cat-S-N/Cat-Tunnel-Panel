@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 
 import { Logo } from '@/components/icons';
-import { siteConfig } from '@/config/site';
+import { siteConfig, SITE_CONFIG_UPDATED } from '@/config/site';
 import { getMyPermissions } from '@/api';
 import ClientRecommendBanner from '@/components/client-recommend-banner';
 import SkinPicker from '@/components/skin-picker';
@@ -28,6 +28,13 @@ export default function H5Layout({
   const location = useLocation();
   const [isAdmin, setIsAdmin] = useState(false);
   const [isNodeAdmin, setIsNodeAdmin] = useState(false);
+  const [appName, setAppName] = useState(siteConfig.name);
+
+  useEffect(() => {
+    const onUpdated = () => setAppName(siteConfig.name);
+    window.addEventListener(SITE_CONFIG_UPDATED, onUpdated);
+    return () => window.removeEventListener(SITE_CONFIG_UPDATED, onUpdated);
+  }, []);
 
   // Tabbar配置
   const tabItems: TabItem[] = [
@@ -38,7 +45,8 @@ export default function H5Layout({
         <svg className="w-6 h-6" fill="currentColor" viewBox="0 0 20 20">
           <path d="M10.707 2.293a1 1 0 00-1.414 0l-7 7a1 1 0 001.414 1.414L4 10.414V17a1 1 0 001 1h2a1 1 0 001-1v-2a1 1 0 011-1h2a1 1 0 011 1v2a1 1 0 001 1h2a1 1 0 001-1v-6.586l.293.293a1 1 0 001.414-1.414l-7-7z" />
         </svg>
-      )
+      ),
+      adminOnly: true
     },
     {
       path: '/forward',
@@ -145,7 +153,7 @@ export default function H5Layout({
       <header className="bg-white dark:bg-black shadow-sm border-b border-gray-200 dark:border-gray-600 h-14 safe-top flex-shrink-0 flex items-center justify-between px-4 relative z-10">
         <div className="flex items-center gap-2">
           <Logo size={20} />
-          <h1 className="text-sm font-bold text-foreground">{siteConfig.name}</h1>
+          <h1 className="text-sm font-bold text-foreground">{appName}</h1>
         </div>
 
         <div className="flex items-center gap-2">

@@ -170,7 +170,7 @@ export default function LimitPage() {
 
   // 确认删除规则
   const confirmDelete = async () => {
-    if (!ruleToDelete) return;
+    if (!ruleToDelete || deleteLoading) return;
     
     setDeleteLoading(true);
     try {
@@ -192,6 +192,7 @@ export default function LimitPage() {
 
   // 提交表单
   const handleSubmit = async () => {
+    if (submitLoading) return;
     if (!validateForm()) return;
     
     setSubmitLoading(true);
@@ -218,19 +219,6 @@ export default function LimitPage() {
       setSubmitLoading(false);
     }
   };
-
-  if (loading) {
-    return (
-      
-        <div className="flex items-center justify-center h-64">
-          <div className="flex items-center gap-3">
-            <Spinner size="sm" />
-            <span className="text-default-600">正在加载...</span>
-          </div>
-        </div>
-      
-    );
-  }
 
   const ruleStats = useMemo(() => {
     let active = 0;
@@ -262,6 +250,17 @@ export default function LimitPage() {
     }
     return filtered;
   }, [rules, statusFilter, tunnelFilter, searchKeyword, sortBy]);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="flex items-center gap-3">
+          <Spinner size="sm" />
+          <span className="text-default-600">正在加载...</span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     

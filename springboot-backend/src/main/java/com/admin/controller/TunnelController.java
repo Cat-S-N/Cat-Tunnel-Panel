@@ -61,7 +61,10 @@ public class TunnelController extends BaseController {
     @RequireRole
     @PostMapping("/delete")
     public R delete(@RequestBody Map<String, Object> params) {
-        Long id = Long.valueOf(params.get("id").toString());
+        Long id = parseLongParam(params, "id");
+        if (id == null) {
+            return R.err("参数不完整");
+        }
         return tunnelService.deleteTunnel(id);
     }
 
@@ -100,7 +103,10 @@ public class TunnelController extends BaseController {
     @RequireRole
     @PostMapping("/user/remove")
     public R removeUserTunnel(@RequestBody Map<String, Object> params) {
-        Integer id = Integer.valueOf(params.get("id").toString());
+        Integer id = parseIntParam(params, "id");
+        if (id == null) {
+            return R.err("参数不完整");
+        }
         return userTunnelService.removeUserTunnel(id);
     }
 
@@ -133,7 +139,10 @@ public class TunnelController extends BaseController {
     @RequireRole
     @PostMapping("/diagnose")
     public R diagnoseTunnel(@RequestBody Map<String, Object> params) {
-        Long tunnelId = Long.valueOf(params.get("tunnelId").toString());
+        Long tunnelId = parseLongParam(params, "tunnelId");
+        if (tunnelId == null) {
+            return R.err("参数不完整");
+        }
         return tunnelService.diagnoseTunnel(tunnelId);
     }
 

@@ -57,7 +57,10 @@ public class SpeedLimitController extends BaseController {
     @RequireRole
     @PostMapping("/delete")
     public R delete(@RequestBody Map<String, Object> params) {
-        Long id = Long.valueOf(params.get("id").toString());
+        Long id = parseLongParam(params, "id");
+        if (id == null) {
+            return R.err("参数不完整");
+        }
         return speedLimitService.deleteSpeedLimit(id);
     }
 

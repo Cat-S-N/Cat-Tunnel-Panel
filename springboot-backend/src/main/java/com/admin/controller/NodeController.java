@@ -74,7 +74,10 @@ public class NodeController extends BaseController {
     @RequireRole
     @PostMapping("/delete")
     public R delete(@RequestBody Map<String, Object> params) {
-        Long id = Long.valueOf(params.get("id").toString());
+        Long id = parseLongParam(params, "id");
+        if (id == null) {
+            return R.err("参数不完整");
+        }
         return nodeService.deleteNode(id);
     }
 
@@ -82,7 +85,10 @@ public class NodeController extends BaseController {
     @RequireRole
     @PostMapping("/install")
     public R getInstallCommand(@RequestBody Map<String, Object> params) {
-        Long id = Long.valueOf(params.get("id").toString());
+        Long id = parseLongParam(params, "id");
+        if (id == null) {
+            return R.err("参数不完整");
+        }
         return nodeService.getInstallCommand(id);
     }
 
@@ -94,8 +100,8 @@ public class NodeController extends BaseController {
     @RequireRole
     @PostMapping("/enable-ipv6")
     public R enableIpv6(@RequestBody Map<String, Object> params) {
-        Object id = params == null ? null : params.get("nodeId");
-        return id == null ? R.err("缺少节点") : nodeIpv6Switch.enable(Long.valueOf(id.toString()));
+        Long id = parseLongParam(params, "nodeId");
+        return id == null ? R.err("缺少节点") : nodeIpv6Switch.enable(id);
     }
 
     /** 关 IPv6 双栈:切回 0.0.0.0:端口 */
@@ -103,8 +109,8 @@ public class NodeController extends BaseController {
     @RequireRole
     @PostMapping("/disable-ipv6")
     public R disableIpv6(@RequestBody Map<String, Object> params) {
-        Object id = params == null ? null : params.get("nodeId");
-        return id == null ? R.err("缺少节点") : nodeIpv6Switch.disable(Long.valueOf(id.toString()));
+        Long id = parseLongParam(params, "nodeId");
+        return id == null ? R.err("缺少节点") : nodeIpv6Switch.disable(id);
     }
 
 }

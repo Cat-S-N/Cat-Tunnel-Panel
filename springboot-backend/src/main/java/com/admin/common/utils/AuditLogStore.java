@@ -157,6 +157,11 @@ public class AuditLogStore {
         ensureTable();
     }
 
+    @javax.annotation.PreDestroy
+    public void shutdown() {
+        executor.shutdown();
+    }
+
     private synchronized boolean ensureTable() {
         if (available) {
             return true;

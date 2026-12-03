@@ -78,14 +78,15 @@ public class OpenApiController extends BaseController {
         result.put("total", 0);
         result.put("expire", 0);
         // 校验 user 是否为空
-        if (user == null || user.isEmpty()) {
+        String cleanUser = user == null ? "" : user.trim();
+        if (cleanUser.isEmpty()) {
             return R.err("用户不能为空");
         }
         if (pwd == null || pwd.isEmpty()) {
             return R.err("密码不能为空");
         }
 
-        User userInfo = userService.getOne(new QueryWrapper<User>().eq("user", user));
+        User userInfo = userService.getOne(new QueryWrapper<User>().eq("user", cleanUser));
         if (userInfo == null) {
             return R.err("鉴权失败");
         }
@@ -95,26 +96,54 @@ public class OpenApiController extends BaseController {
             return R.err("鉴权失败");
         }
 
+        long now = System.currentTimeMillis();
+        if (com.admin.common.utils.AccountLimits.disabled(userInfo.getStatus())
+                || com.admin.common.utils.AccountLimits.expired(userInfo.getExpTime(), now)) {
+            return R.err("账户已停用或已到期");
+        }
+
         final long GIGA = 1024L * 1024L * 1024L;
         String headerValue;
 
         if ("-1".equals(tunnel)) {
+            long outFlow = userInfo.getOutFlow() == null ? 0L : userInfo.getOutFlow();
+            long inFlow = userInfo.getInFlow() == null ? 0L : userInfo.getInFlow();
+            long quotaGb = userInfo.getFlow() == null || userInfo.getFlow() <= 0 ? 0L : userInfo.getFlow();
+            long totalBytes = quotaGb > Long.MAX_VALUE / GIGA ? Long.MAX_VALUE : quotaGb * GIGA;
             headerValue = buildSubscriptionHeader(
-                    userInfo.getOutFlow(),
-                    userInfo.getInFlow(),
-                    userInfo.getFlow() * GIGA,
+                    outFlow,
+                    inFlow,
+                    totalBytes,
                     // 没设到期就报 0(订阅协议里 expire=0 = 不过期);别直接拆箱,老数据里可能是 null
-                    userInfo.getExpTime() == null ? 0 : userInfo.getExpTime() / 1000
+                    userInfo.getExpTime() == null || userInfo.getExpTime() <= 0 ? 0L : userInfo.getExpTime() / 1000
             );
         } else {
-            UserTunnel tunnelInfo = userTunnelService.getById(tunnel);
-            if (tunnelInfo == null) return R.err("隧道不存在");
-            if (!tunnelInfo.getUserId().toString().equals(userInfo.getId().toString())) return R.err("隧道不存在");
+            Integer tunnelId;
+            try {
+                tunnelId = Integer.valueOf(tunnel.trim());
+            } catch (NumberFormatException e) {
+                return R.err("隧道不存在");
+            }
+            UserTunnel tunnelInfo = userTunnelService.getById(tunnelId);
+            if (tunnelInfo == null || tunnelInfo.getUserId() == null || userInfo.getId() == null) {
+                return R.err("隧道不存在");
+            }
+            if (!Objects.equals(tunnelInfo.getUserId().longValue(), userInfo.getId())) {
+                return R.err("隧道不存在");
+            }
+            if (com.admin.common.utils.AccountLimits.disabled(tunnelInfo.getStatus())
+                    || com.admin.common.utils.AccountLimits.expired(tunnelInfo.getExpTime(), now)) {
+                return R.err("隧道权限已停用或已到期");
+            }
+            long outFlow = tunnelInfo.getOutFlow() == null ? 0L : tunnelInfo.getOutFlow();
+            long inFlow = tunnelInfo.getInFlow() == null ? 0L : tunnelInfo.getInFlow();
+            long quotaGb = tunnelInfo.getFlow() == null || tunnelInfo.getFlow() <= 0 ? 0L : tunnelInfo.getFlow();
+            long totalBytes = quotaGb > Long.MAX_VALUE / GIGA ? Long.MAX_VALUE : quotaGb * GIGA;
             headerValue = buildSubscriptionHeader(
-                    tunnelInfo.getOutFlow(),
-                    tunnelInfo.getInFlow(),
-                    tunnelInfo.getFlow() * GIGA,
-                    tunnelInfo.getExpTime() == null ? 0 : tunnelInfo.getExpTime() / 1000
+                    outFlow,
+                    inFlow,
+                    totalBytes,
+                    tunnelInfo.getExpTime() == null || tunnelInfo.getExpTime() <= 0 ? 0L : tunnelInfo.getExpTime() / 1000
             );
         }
 

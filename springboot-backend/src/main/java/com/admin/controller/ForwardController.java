@@ -43,18 +43,14 @@ public class ForwardController extends BaseController {
     @RequireRole
     @PostMapping("/assign")
     public R assignToUser(@RequestBody Map<String, Object> params) {
-        Object fid = params.get("forwardId");
-        Object uid = params.get("userId");
+        Long fid = parseLongParam(params, "forwardId");
+        Integer uid = parseIntParam(params, "userId");
         if (fid == null || uid == null) {
             return R.err("参数不完整");
         }
-        Object speed = params.get("speedId");
-        Object exp = params.get("expTime");
-        return forwardService.assignForwardToUser(
-                Long.valueOf(fid.toString()),
-                Integer.valueOf(uid.toString()),
-                speed == null ? null : Integer.valueOf(speed.toString()),
-                exp == null ? null : Long.valueOf(exp.toString()));
+        Integer speed = parseIntParam(params, "speedId");
+        Long exp = parseLongParam(params, "expTime");
+        return forwardService.assignForwardToUser(fid, uid, speed, exp);
     }
 
     /**
@@ -65,12 +61,12 @@ public class ForwardController extends BaseController {
     @RequireRole
     @PostMapping("/set-link")
     public R setClientLink(@RequestBody Map<String, Object> params) {
-        Object fid = params.get("forwardId");
+        Long fid = parseLongParam(params, "forwardId");
         if (fid == null) {
             return R.err("参数不完整");
         }
         Object link = params.get("link");
-        return forwardService.setForwardClientLink(Long.valueOf(fid.toString()),
+        return forwardService.setForwardClientLink(fid,
                 link == null ? null : link.toString());
     }
 
@@ -89,28 +85,40 @@ public class ForwardController extends BaseController {
     @LogAnnotation
     @PostMapping("/delete")
     public R delete(@RequestBody Map<String, Object> params) {
-        Long id = Long.valueOf(params.get("id").toString());
+        Long id = parseLongParam(params, "id");
+        if (id == null) {
+            return R.err("参数不完整");
+        }
         return forwardService.deleteForward(id);
     }
 
     @LogAnnotation
     @PostMapping("/force-delete")
     public R forceDelete(@RequestBody Map<String, Object> params) {
-        Long id = Long.valueOf(params.get("id").toString());
+        Long id = parseLongParam(params, "id");
+        if (id == null) {
+            return R.err("参数不完整");
+        }
         return forwardService.forceDeleteForward(id);
     }
 
     @LogAnnotation
     @PostMapping("/pause")
     public R pause(@RequestBody Map<String, Object> params) {
-        Long id = Long.valueOf(params.get("id").toString());
+        Long id = parseLongParam(params, "id");
+        if (id == null) {
+            return R.err("参数不完整");
+        }
         return forwardService.pauseForward(id);
     }
 
     @LogAnnotation
     @PostMapping("/resume")
     public R resume(@RequestBody Map<String, Object> params) {
-        Long id = Long.valueOf(params.get("id").toString());
+        Long id = parseLongParam(params, "id");
+        if (id == null) {
+            return R.err("参数不完整");
+        }
         return forwardService.resumeForward(id);
     }
 
@@ -122,7 +130,10 @@ public class ForwardController extends BaseController {
     @LogAnnotation
     @PostMapping("/diagnose")
     public R diagnoseForward(@RequestBody Map<String, Object> params) {
-        Long forwardId = Long.valueOf(params.get("forwardId").toString());
+        Long forwardId = parseLongParam(params, "forwardId");
+        if (forwardId == null) {
+            return R.err("参数不完整");
+        }
         return forwardService.diagnoseForward(forwardId);
     }
 

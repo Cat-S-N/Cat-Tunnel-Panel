@@ -62,7 +62,19 @@ public class UserController extends BaseController {
     @RequireRole(allowNodeAdmin = true)
     @PostMapping("/list")
     public R readAll() {
-        return userService.getAllUsers();
+        R res = userService.getAllUsers();
+        if (res.getCode() == 0
+                && org.springframework.web.context.request.RequestContextHolder.getRequestAttributes() != null
+                && !com.admin.common.utils.NodePermissionHelper.isSuperAdmin()
+                && res.getData() instanceof java.util.List<?>) {
+            // 节点管理员仅允许读取用户基本信息用于节点分配，禁止泄露跨节点聚合订阅 Token
+            for (Object item : (java.util.List<?>) res.getData()) {
+                if (item instanceof User) {
+                    ((User) item).setAllSubToken(null);
+                }
+            }
+        }
+        return res;
     }
 
     /** 当前登录用户的权限信息（前端据此渲染「协议管理 / 中转」等节点管理员菜单） */

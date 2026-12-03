@@ -72,6 +72,11 @@ public class SubAccessStore {
         ensureTable();
     }
 
+    @javax.annotation.PreDestroy
+    public void shutdown() {
+        executor.shutdown();
+    }
+
     private synchronized boolean ensureTable() {
         if (available) {
             return true;

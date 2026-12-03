@@ -50,6 +50,11 @@ public class ProbeService {
         INSTANCE = this;
     }
 
+    @javax.annotation.PreDestroy
+    void destroy() {
+        pusher.shutdownNow();
+    }
+
     public static boolean supports(String version) {
         return version != null && compareVersion(version, MIN_AGENT_VERSION) >= 0;
     }

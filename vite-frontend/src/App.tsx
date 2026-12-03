@@ -159,7 +159,7 @@ function App() {
   }, []);
 
   return (
-    <ErrorBoundary resetKey={location.pathname}>
+    <ErrorBoundary resetKey={`${location.pathname}${location.search}`}>
     <Suspense fallback={<div className="flex items-center justify-center min-h-[60vh] text-sm text-default-400"><span>加载中...</span></div>}>
     <Routes>
       <Route path="/" element={<LoginRoute />} />
@@ -208,7 +208,7 @@ function App() {
         path="/landing"
         element={
           <ProtectedRoute>
-            <LandingPage />
+            {isAdmin() ? <LandingPage /> : <Navigate to="/my-sub" replace />}
           </ProtectedRoute>
         }
       />
@@ -216,7 +216,7 @@ function App() {
         path="/guide"
         element={
           <ProtectedRoute>
-            <GuidePage />
+            {isAdmin() ? <GuidePage /> : <Navigate to="/my-sub" replace />}
           </ProtectedRoute>
         }
       />
@@ -232,7 +232,7 @@ function App() {
         path="/tunnel"
         element={
           <ProtectedRoute>
-            <TunnelPage />
+            {isAdmin() ? <TunnelPage /> : <Navigate to="/my-sub" replace />}
           </ProtectedRoute>
         } 
       />
@@ -248,7 +248,7 @@ function App() {
         path="/user" 
         element={
           <ProtectedRoute useSimpleLayout={true}>
-            <UserPage />
+            {isAdmin() ? <UserPage /> : <Navigate to="/my-sub" replace />}
           </ProtectedRoute>
         } 
       />
@@ -264,7 +264,7 @@ function App() {
         path="/limit" 
         element={
           <ProtectedRoute useSimpleLayout={true}>
-            <LimitPage />
+            {isAdmin() ? <LimitPage /> : <Navigate to="/my-sub" replace />}
           </ProtectedRoute>
         } 
       />
@@ -298,6 +298,10 @@ function App() {
       />
       {/* 公开状态页:不登录也能看,面板里没打开时只显示「未开启」 */}
       <Route path="/status" element={<StatusPage />} />
+      <Route
+        path="*"
+        element={<Navigate to={isLoggedIn() ? (isAdmin() ? "/dashboard" : "/my-sub") : "/"} replace />}
+      />
     </Routes>
     </Suspense>
     </ErrorBoundary>

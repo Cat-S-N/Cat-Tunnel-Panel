@@ -79,6 +79,9 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
     @Resource
     ViteConfigService viteConfigService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.admin.mapper.InboundMapper inboundMapper;
+
 
     // ========== 公共接口实现 ==========
 
@@ -162,9 +165,9 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
 
         if (online && (httpChanged || tlsChanged || socksChanged)) {
             JSONObject req = new JSONObject();
-            req.put("http", newHttp);
-            req.put("tls", newTls);
-            req.put("socks", newSocks);
+            req.put("http", newHttp != null ? newHttp : node.getHttp());
+            req.put("tls", newTls != null ? newTls : node.getTls());
+            req.put("socks", newSocks != null ? newSocks : node.getSocks());
 
             GostDto gostResult = WebSocketServer.send_msg(node.getId(), req, "SetProtocol");
             if (!Objects.equals(gostResult.getMsg(), "OK")){
@@ -368,7 +371,21 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
         }
 
         // 检查出口节点使用情况
-        return checkOutNodeUsage(nodeId);
+        R outNodeCheckResult = checkOutNodeUsage(nodeId);
+        if (outNodeCheckResult.getCode() != 0) {
+            return outNodeCheckResult;
+        }
+
+        // 检查协议入站使用情况（尚未分配用户前不会生成自动隧道，直接删除节点会产生孤儿入站记录）
+        if (inboundMapper != null) {
+            Integer inboundCount = inboundMapper.selectCount(
+                    new QueryWrapper<com.admin.entity.Inbound>().eq("node_id", nodeId));
+            if (inboundCount != null && inboundCount > 0) {
+                return R.err(String.format("该节点还有 %d 个协议入站在使用，请先清空相关协议", inboundCount));
+            }
+        }
+
+        return R.ok();
     }
 
     /**

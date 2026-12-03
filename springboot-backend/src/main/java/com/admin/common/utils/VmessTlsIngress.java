@@ -49,15 +49,31 @@ public final class VmessTlsIngress {
         if (link == null || !link.startsWith("vmess://") || !enabled(cfg)) {
             return link;
         }
-        JSONObject vmess = JSONObject.parseObject(
-                new String(Base64.getDecoder().decode(link.substring(8)), StandardCharsets.UTF_8));
-        String host = cfg.getString("tlsIngressHost");
-        vmess.put("add", host);
-        vmess.put("port", "443");
-        vmess.put("tls", "tls");
-        vmess.put("sni", host);
-        vmess.put("host", host);
-        vmess.put("path", cfg.getString("tlsIngressPrefix") + "/" + forwardPort + cfg.getString("path"));
-        return "vmess://" + Base64.getEncoder().encodeToString(vmess.toJSONString().getBytes(StandardCharsets.UTF_8));
+        try {
+            String raw = link.substring(8);
+            int hashIdx = raw.indexOf('#');
+            if (hashIdx >= 0) {
+                raw = raw.substring(0, hashIdx);
+            }
+            String normalized = raw.trim().replace('-', '+').replace('_', '/');
+            while (normalized.length() % 4 != 0) {
+                normalized += "=";
+            }
+            JSONObject vmess = JSONObject.parseObject(
+                    new String(Base64.getDecoder().decode(normalized), StandardCharsets.UTF_8));
+            if (vmess == null) {
+                return link;
+            }
+            String host = cfg.getString("tlsIngressHost");
+            vmess.put("add", host);
+            vmess.put("port", "443");
+            vmess.put("tls", "tls");
+            vmess.put("sni", host);
+            vmess.put("host", host);
+            vmess.put("path", cfg.getString("tlsIngressPrefix") + "/" + forwardPort + cfg.getString("path"));
+            return "vmess://" + Base64.getEncoder().encodeToString(vmess.toJSONString().getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            return link;
+        }
     }
 }

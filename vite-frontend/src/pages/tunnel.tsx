@@ -172,7 +172,11 @@ export default function TunnelPage() {
       newErrors.udpListenAddr = '请输入UDP监听地址';
     }
     
-    if (form.trafficRatio < 0.0 || form.trafficRatio > 100.0) {
+    if (
+      !Number.isFinite(form.trafficRatio) ||
+      form.trafficRatio < 0.0 ||
+      form.trafficRatio > 100.0
+    ) {
       newErrors.trafficRatio = '流量倍率必须在0.0-100.0之间';
     }
     
@@ -241,7 +245,7 @@ export default function TunnelPage() {
   };
 
   const confirmDelete = async () => {
-    if (!tunnelToDelete) return;
+    if (!tunnelToDelete || deleteLoading) return;
     
     setDeleteLoading(true);
     try {
@@ -274,6 +278,7 @@ export default function TunnelPage() {
 
   // 提交表单
   const handleSubmit = async () => {
+    if (submitLoading) return;
     if (!validateForm()) return;
     
     setSubmitLoading(true);
@@ -417,19 +422,6 @@ export default function TunnelPage() {
     return { text: '😵 很差', color: 'danger' };
   };
 
-  if (loading) {
-    return (
-      
-        <div className="flex items-center justify-center h-64">
-          <div className="flex items-center gap-3">
-            <Spinner size="sm" />
-            <span className="text-default-600">正在加载...</span>
-          </div>
-        </div>
-
-    );
-  }
-
   const protocolTunnelCount = tunnels.filter(t => t.protocolManaged).length;
   const visibleTunnels = showProtocolTunnels ? tunnels : tunnels.filter(t => !t.protocolManaged);
 
@@ -475,6 +467,17 @@ export default function TunnelPage() {
       return fields.some((f) => f && f.toLowerCase().includes(kw));
     });
   }, [visibleTunnels, statusFilter, typeFilter, searchKeyword, nodeNameMap]);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="flex items-center gap-3">
+          <Spinner size="sm" />
+          <span className="text-default-600">正在加载...</span>
+        </div>
+      </div>
+    );
+  }
 
   return (
 

@@ -20,6 +20,7 @@
 const GUARD_INSTALLED_FLAG = "__tmsDomMutationGuardInstalled__";
 const WARN_WINDOW_MS = 5000;
 const MAX_WARNS_PER_WINDOW = 5;
+const MAX_ANCESTOR_DEPTH = 1024;
 
 interface GuardedNodePrototype extends Node {
   [GUARD_INSTALLED_FLAG]?: boolean;
@@ -30,21 +31,58 @@ export interface DomMutationGuardOptions {
   onWarn?: (message: string, detail?: Record<string, unknown>) => void;
 }
 
+function isNodeLike(value: unknown): value is Node {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { nodeType?: unknown }).nodeType === "number"
+  );
+}
+
 /**
  * 若 `target` 位于 `container` 子树内部但并非其直接子节点，
  * 向上回溯并返回作为 `container` 直接子节点的包裹祖先；若不在 `container` 内则返回 null。
  */
 function findDirectChildAncestor(container: Node, target: Node): Node | null {
   let cursor: Node | null = target.parentNode;
+  let depth = 0;
 
-  while (cursor && cursor !== container) {
+  while (cursor && cursor !== container && depth < MAX_ANCESTOR_DEPTH) {
     if (cursor.parentNode === container) {
       return cursor;
     }
     cursor = cursor.parentNode;
+    depth += 1;
   }
 
   return null;
+}
+
+/**
+ * 仅清理子节点被移出后完全变空的 `<font>` 翻译包裹壳，不触碰仍含其他内容的外部节点。
+ */
+function cleanupEmptyFontAncestors(
+  stopAt: Node,
+  startParent: Node | null,
+  originalRemoveChild: Node["removeChild"],
+): void {
+  let wrapper: Node | null = startParent;
+  let depth = 0;
+
+  while (
+    wrapper &&
+    wrapper !== stopAt &&
+    depth < MAX_ANCESTOR_DEPTH &&
+    wrapper.nodeName.toUpperCase() === "FONT" &&
+    wrapper.childNodes.length === 0 &&
+    wrapper.parentNode
+  ) {
+    const parentOfWrapper: Node | null = wrapper.parentNode;
+
+    originalRemoveChild.call(parentOfWrapper, wrapper);
+    wrapper = parentOfWrapper;
+    depth += 1;
+  }
 }
 
 function createThrottledConsoleWarn() {
@@ -92,30 +130,17 @@ export function installDomMutationGuard(
     this: Node,
     child: T,
   ): T {
-    if (!child || child.parentNode === this) {
+    if (!isNodeLike(child) || child.parentNode === this) {
       return originalRemoveChild.call(this, child) as T;
     }
 
     const directAncestor = findDirectChildAncestor(this, child);
 
     if (directAncestor && child.parentNode) {
-      let wrapper: Node | null = child.parentNode;
+      const wrapper: Node = child.parentNode;
 
       originalRemoveChild.call(wrapper, child);
-
-      // 仅清理移除目标后完全变空的 <font> 翻译包裹壳，不触碰仍含其他内容的外部节点
-      while (
-        wrapper &&
-        wrapper !== this &&
-        wrapper.nodeName.toUpperCase() === "FONT" &&
-        wrapper.childNodes.length === 0 &&
-        wrapper.parentNode
-      ) {
-        const parentOfWrapper: Node | null = wrapper.parentNode;
-
-        originalRemoveChild.call(parentOfWrapper, wrapper);
-        wrapper = parentOfWrapper;
-      }
+      cleanupEmptyFontAncestors(this, wrapper, originalRemoveChild);
 
       warn(
         "[DOMGuard] removeChild 检测到外部包裹节点，已安全移除目标子节点。",
@@ -144,13 +169,47 @@ export function installDomMutationGuard(
     newNode: T,
     referenceNode: Node | null,
   ): T {
-    if (!newNode || !referenceNode || referenceNode.parentNode === this) {
+    if (
+      !isNodeLike(newNode) ||
+      (referenceNode !== null &&
+        referenceNode !== undefined &&
+        !isNodeLike(referenceNode))
+    ) {
       return originalInsertBefore.call(this, newNode, referenceNode) as T;
+    }
+
+    const oldParentOfNewNode: Node | null =
+      newNode.parentNode &&
+      newNode.parentNode !== this &&
+      findDirectChildAncestor(this, newNode)
+        ? newNode.parentNode
+        : null;
+
+    if (!referenceNode || referenceNode.parentNode === this) {
+      const inserted = originalInsertBefore.call(
+        this,
+        newNode,
+        referenceNode ?? null,
+      ) as T;
+
+      if (oldParentOfNewNode) {
+        cleanupEmptyFontAncestors(
+          this,
+          oldParentOfNewNode,
+          originalRemoveChild,
+        );
+      }
+
+      return inserted;
     }
 
     const directAncestor = findDirectChildAncestor(this, referenceNode);
 
     if (directAncestor) {
+      if (directAncestor === newNode) {
+        return newNode;
+      }
+
       warn(
         "[DOMGuard] insertBefore 参考节点被外部包裹，已定位至包裹节点前安全插入。",
         {
@@ -161,7 +220,21 @@ export function installDomMutationGuard(
         },
       );
 
-      return originalInsertBefore.call(this, newNode, directAncestor) as T;
+      const inserted = originalInsertBefore.call(
+        this,
+        newNode,
+        directAncestor,
+      ) as T;
+
+      if (oldParentOfNewNode) {
+        cleanupEmptyFontAncestors(
+          this,
+          oldParentOfNewNode,
+          originalRemoveChild,
+        );
+      }
+
+      return inserted;
     }
 
     warn(
@@ -173,7 +246,13 @@ export function installDomMutationGuard(
       },
     );
 
-    return originalInsertBefore.call(this, newNode, null) as T;
+    const inserted = originalInsertBefore.call(this, newNode, null) as T;
+
+    if (oldParentOfNewNode) {
+      cleanupEmptyFontAncestors(this, oldParentOfNewNode, originalRemoveChild);
+    }
+
+    return inserted;
   };
 
   Object.defineProperty(proto, GUARD_INSTALLED_FLAG, {

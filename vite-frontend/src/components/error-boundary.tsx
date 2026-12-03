@@ -85,6 +85,8 @@ export function classifyBoundaryError(err: unknown): ClassifiedBoundaryError {
  * 全局错误边界：区分懒加载分包失效、外部 DOM 篡改异常与普通运行时错误，并提供可靠的自愈恢复路径。
  */
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, State> {
+  private reloadTimerId: number | null = null;
+
   constructor(props: ErrorBoundaryProps) {
     super(props);
     this.state = { hasError: false, error: null };
@@ -109,13 +111,18 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, State> {
   componentWillUnmount() {
     if (typeof window !== "undefined") {
       window.removeEventListener("popstate", this.handlePopState);
+      if (this.reloadTimerId !== null) {
+        window.clearTimeout(this.reloadTimerId);
+        this.reloadTimerId = null;
+      }
     }
   }
 
   componentDidCatch(error: Error) {
     if (isChunkLoadError(error)) {
       try {
-        const last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || "0");
+        const rawLast = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || "0");
+        const last = Number.isFinite(rawLast) && rawLast > 0 ? rawLast : 0;
 
         if (Date.now() - last > 10000) {
           sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
@@ -147,7 +154,13 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, State> {
     if (window.history.length > 1) {
       window.history.back();
       if (chunkError) {
-        window.setTimeout(() => window.location.reload(), 80);
+        if (this.reloadTimerId !== null) {
+          window.clearTimeout(this.reloadTimerId);
+        }
+        this.reloadTimerId = window.setTimeout(() => {
+          this.reloadTimerId = null;
+          window.location.reload();
+        }, 80);
       }
     } else {
       window.location.href = "/";

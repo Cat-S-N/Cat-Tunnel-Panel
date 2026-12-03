@@ -167,6 +167,16 @@ public class LogAspect {
     }
     
     /**
+     * 过滤掉不可 JSON 序列化的 Servlet 容器对象与流对象，防止触发 IllegalStateException
+     */
+    private static boolean isNonSerializableFrameworkArg(Object arg) {
+        return arg instanceof javax.servlet.ServletRequest
+                || arg instanceof javax.servlet.ServletResponse
+                || arg instanceof org.springframework.web.multipart.MultipartFile
+                || arg instanceof org.springframework.validation.BindingResult;
+    }
+
+    /**
      * 获取请求参数
      */
     private String getRequestParams(JoinPoint joinPoint) {
@@ -179,6 +189,9 @@ public class LogAspect {
             } else {
                 // 检查是否只有一个参数且已经是JSON字符串格式
                 if (args.length == 1 && args[0] != null) {
+                    if (isNonSerializableFrameworkArg(args[0])) {
+                        return "无参数";
+                    }
                     // 如果参数本身就是字符串且是JSON格式，直接返回
                     if (args[0] instanceof String && ((String) args[0]).startsWith("{") && ((String) args[0]).endsWith("}")) {
                         return (String) args[0];
@@ -198,15 +211,18 @@ public class LogAspect {
                         return JSON.toJSONString(args[0]);
                     }
                 } else {
-                    // 多个参数时，使用参数名映射
+                    // 多个参数时，使用参数名映射（跳过 ServletRequest / ServletResponse 等容器对象）
                     Map<String, Object> map = new HashMap<>();
                     String[] names = ((CodeSignature) joinPoint.getSignature()).getParameterNames();
                     if (names != null) {
-                        for (int i = 0; i < names.length; i++) {
+                        for (int i = 0; i < names.length && i < args.length; i++) {
+                            if (isNonSerializableFrameworkArg(args[i])) {
+                                continue;
+                            }
                             map.put(names[i], args[i]);
                         }
                     }
-                    return JSON.toJSONString(map);
+                    return map.isEmpty() ? "无参数" : JSON.toJSONString(map);
                 }
             }
         } catch (Exception e) {

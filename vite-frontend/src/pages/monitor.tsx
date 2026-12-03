@@ -52,6 +52,7 @@ export const usageProgressColor = (
 const daysLeft = (date?: string | null) => {
   if (!date) return null;
   const d = new Date(date + "T00:00:00");
+  if (Number.isNaN(d.getTime())) return null;
   const t = new Date(); t.setHours(0, 0, 0, 0);
   return Math.round((d.getTime() - t.getTime()) / 86400000);
 };

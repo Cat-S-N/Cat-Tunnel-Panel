@@ -43,7 +43,21 @@ public class LandingController extends BaseController {
     @RequireRole(allowNodeAdmin = true)
     @PostMapping("/list")
     public R list() {
-        return landingService.getLandings();
+        R res = landingService.getLandings();
+        if (res.getCode() == 0
+                && org.springframework.web.context.request.RequestContextHolder.getRequestAttributes() != null
+                && !com.admin.common.utils.NodePermissionHelper.isSuperAdmin()
+                && res.getData() instanceof java.util.List<?>) {
+            // 节点管理员仅需展示落地名称与类型，脱敏超管配置的落地原始连接串与出站凭据
+            for (Object item : (java.util.List<?>) res.getData()) {
+                if (item instanceof com.admin.entity.Landing) {
+                    com.admin.entity.Landing l = (com.admin.entity.Landing) item;
+                    l.setLink(null);
+                    l.setOutboundJson(null);
+                }
+            }
+        }
+        return res;
     }
 
     /**
@@ -94,7 +108,11 @@ public class LandingController extends BaseController {
     @RequireRole
     @PostMapping("/delete")
     public R delete(@RequestBody Map<String, Object> body) {
-        return landingService.deleteLanding(Long.valueOf(String.valueOf(body.get("id"))));
+        Long id = parseLongParam(body, "id");
+        if (id == null) {
+            return R.err("参数不完整");
+        }
+        return landingService.deleteLanding(id);
     }
 
     @javax.annotation.Resource
@@ -104,12 +122,16 @@ public class LandingController extends BaseController {
     @RequireRole(allowNodeAdmin = true)
     @PostMapping("/test")
     public R test(@RequestBody Map<String, Object> body) {
-        Long nodeId = Long.valueOf(String.valueOf(body.get("nodeId")));
+        Long nodeId = parseLongParam(body, "nodeId");
+        if (nodeId == null) {
+            return R.err("参数不完整");
+        }
         if (!com.admin.common.utils.NodePermissionHelper.canManageNode(userMapper, nodeId)) {
             return R.err(403, "无权管理该节点");
         }
+        Object rawLink = body.get("link");
         return landingService.testLanding(
                 nodeId,
-                String.valueOf(body.get("link")));
+                rawLink == null ? "" : String.valueOf(rawLink));
     }
 }

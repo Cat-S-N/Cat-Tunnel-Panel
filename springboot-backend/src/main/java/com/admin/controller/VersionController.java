@@ -65,7 +65,11 @@ public class VersionController extends BaseController {
         data.put("commit", current);
         data.put("buildTime", System.getenv("TMS_BUILD_TIME"));
 
-        String latest = latestCommit(Boolean.TRUE.equals(refresh));
+        // 仅超级管理员（或无 Web 请求上下文的单测）允许强制绕过 1 小时冷却缓存，防止非管理员刷爆 GitHub API 配额
+        boolean allowForceRefresh = Boolean.TRUE.equals(refresh)
+                && (org.springframework.web.context.request.RequestContextHolder.getRequestAttributes() == null
+                || com.admin.common.utils.NodePermissionHelper.isSuperAdmin());
+        String latest = latestCommit(allowForceRefresh);
         data.put("latest", latest);
         data.put("checkFailed", lastCheckFailed);
 
@@ -129,22 +133,26 @@ public class VersionController extends BaseController {
 
     JSONObject fetchJson(String apiUrl) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(apiUrl).openConnection();
-        conn.setRequestMethod("GET");
-        conn.setConnectTimeout(5000);
-        conn.setReadTimeout(5000);
-        conn.setRequestProperty("Accept", "application/vnd.github+json");
-        conn.setRequestProperty("User-Agent", "TMS-Panel");
-        if (conn.getResponseCode() != 200) {
-            throw new RuntimeException("HTTP " + conn.getResponseCode());
-        }
-        StringBuilder sb = new StringBuilder();
-        try (BufferedReader br = new BufferedReader(
-                new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = br.readLine()) != null) {
-                sb.append(line);
+        try {
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(5000);
+            conn.setRequestProperty("Accept", "application/vnd.github+json");
+            conn.setRequestProperty("User-Agent", "TMS-Panel");
+            if (conn.getResponseCode() != 200) {
+                throw new RuntimeException("HTTP " + conn.getResponseCode());
             }
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(
+                    new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    sb.append(line);
+                }
+            }
+            return JSON.parseObject(sb.toString());
+        } finally {
+            conn.disconnect();
         }
-        return JSON.parseObject(sb.toString());
     }
 }

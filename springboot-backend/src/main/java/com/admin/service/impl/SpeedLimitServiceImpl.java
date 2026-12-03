@@ -86,6 +86,9 @@ public class SpeedLimitServiceImpl extends ServiceImpl<SpeedLimitMapper, SpeedLi
     @Lazy
     private SpeedLimitService speedLimitService;
 
+    @Autowired(required = false)
+    private com.admin.mapper.ForwardMapper forwardMapper;
+
     // ========== 公共接口实现 ==========
 
     /**
@@ -284,6 +287,13 @@ public class SpeedLimitServiceImpl extends ServiceImpl<SpeedLimitMapper, SpeedLi
         int userCount = userTunnelService.count(new QueryWrapper<UserTunnel>().eq("speed_id", speedLimitId));
         if (userCount != 0) {
             return R.err(ERROR_SPEED_LIMIT_IN_USE);
+        }
+        if (forwardMapper != null) {
+            Integer forwardCount = forwardMapper.selectCount(
+                    new QueryWrapper<com.admin.entity.Forward>().eq("speed_id", speedLimitId));
+            if (forwardCount != null && forwardCount > 0) {
+                return R.err("该限速规则还有转发服务在使用 请先取消绑定");
+            }
         }
         return R.ok();
     }

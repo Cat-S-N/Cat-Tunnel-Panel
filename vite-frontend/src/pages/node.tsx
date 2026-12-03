@@ -238,9 +238,17 @@ export default function NodePage() {
       closeWebSocket();
     }
     
-    // 构建WebSocket URL，使用axios的baseURL
+    // 构建兼容相对路径与跨域完整地址的绝对 WebSocket URL（且仅超级管理员连接全量系统探针流）
+    const token = localStorage.getItem('token');
+    if (!token || localStorage.getItem('admin') !== 'true') {
+      return;
+    }
     const baseUrl = axios.defaults.baseURL || (import.meta.env.VITE_API_BASE ? `${import.meta.env.VITE_API_BASE}/api/v1/` : '/api/v1/');
-    const wsUrl = baseUrl.replace(/^http/, 'ws').replace(/\/api\/v1\/$/, '') + `/system-info?type=0&secret=${localStorage.getItem('token')}`;
+    const strippedBase = baseUrl.replace(/\/api\/v1\/?$/, '');
+    const wsOrigin = /^https?:\/\//i.test(strippedBase)
+      ? strippedBase.replace(/^http/i, 'ws')
+      : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}${strippedBase}`;
+    const wsUrl = `${wsOrigin}/system-info?type=0&secret=${encodeURIComponent(token)}`;
     
     try {
       websocketRef.current = new WebSocket(wsUrl);
@@ -545,6 +553,7 @@ export default function NodePage() {
   const handleEdit = (node: Node) => {
     setDialogTitle('编辑转发机');
     setIsEdit(true);
+    setErrors({});
     setForm({
       id: node.id,
       name: node.name,

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { Button } from "@heroui/button";
 import { Card, CardBody, CardHeader } from "@heroui/card";
 import { Input } from "@heroui/input";
@@ -80,8 +80,18 @@ const formatFlow = (value: number, unit: string = 'bytes'): string => {
   }
 };
 
-const formatDate = (timestamp: number): string => {
-  return new Date(timestamp).toLocaleString();
+const formatDate = (timestamp?: number | null): string => {
+  if (!timestamp || timestamp <= 0) return '永久有效';
+  const d = new Date(timestamp);
+  if (Number.isNaN(d.getTime())) return '-';
+  return d.toLocaleString();
+};
+
+const formatLocalIsoDate = (input: Date | number): string => {
+  const d = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
 
 const formatCompactDateTime = (timestamp?: number): string => {
@@ -296,10 +306,13 @@ export default function UserPage() {
   // 删除确认相关状态
   const { isOpen: isDeleteModalOpen, onOpen: onDeleteModalOpen, onClose: onDeleteModalClose } = useDisclosure();
   const [userToDelete, setUserToDelete] = useState<User | null>(null);
+  const [deleteUserLoading, setDeleteUserLoading] = useState(false);
 
   // 删除隧道权限确认相关状态
   const { isOpen: isDeleteTunnelModalOpen, onOpen: onDeleteTunnelModalOpen, onClose: onDeleteTunnelModalClose } = useDisclosure();
   const [tunnelToDelete, setTunnelToDelete] = useState<UserTunnel | null>(null);
+  const [removeTunnelLoading, setRemoveTunnelLoading] = useState(false);
+  const loadUsersSeqRef = useRef(0);
 
   // 重置流量确认相关状态
   const { isOpen: isResetFlowModalOpen, onOpen: onResetFlowModalOpen, onClose: onResetFlowModalClose } = useDisclosure();
@@ -423,14 +436,16 @@ export default function UserPage() {
   }, [pagination.current, pagination.size]);
 
   // 数据加载函数
-  const loadUsers = async () => {
+  const loadUsers = async (pageOverride?: number) => {
+    const seq = ++loadUsersSeqRef.current;
     setLoading(true);
     try {
       const response = await getAllUsers({
-        current: pagination.current,
+        current: pageOverride ?? pagination.current,
         size: pagination.size,
         keyword: searchKeyword.trim()
       });
+      if (seq !== loadUsersSeqRef.current) return;
       
       if (response.code === 0) {
         const rawData: any = response.data;
@@ -444,9 +459,13 @@ export default function UserPage() {
         toast.error(response.msg || '获取用户列表失败');
       }
     } catch (error) {
-      toast.error('获取用户列表失败');
+      if (seq === loadUsersSeqRef.current) {
+        toast.error('获取用户列表失败');
+      }
     } finally {
-      setLoading(false);
+      if (seq === loadUsersSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -490,8 +509,11 @@ export default function UserPage() {
 
   // 用户管理操作
   const handleSearch = () => {
-    setPagination(prev => ({ ...prev, current: 1 }));
-    loadUsers();
+    if (pagination.current !== 1) {
+      setPagination(prev => ({ ...prev, current: 1 }));
+    } else {
+      loadUsers(1);
+    }
   };
 
   const handleAdd = () => {
@@ -531,8 +553,9 @@ export default function UserPage() {
   };
 
   const handleConfirmDelete = async () => {
-    if (!userToDelete) return;
+    if (!userToDelete || deleteUserLoading) return;
 
+    setDeleteUserLoading(true);
     try {
       const response = await deleteUser(userToDelete.id);
       if (response.code === 0) {
@@ -545,10 +568,13 @@ export default function UserPage() {
       }
     } catch (error) {
       toast.error('删除失败');
+    } finally {
+      setDeleteUserLoading(false);
     }
   };
 
   const handleSubmitUser = async () => {
+    if (userFormLoading) return;
     if (!userForm.user || (!userForm.pwd && !isEdit)) {
       toast.error('请填写完整信息');
       return;
@@ -682,8 +708,9 @@ export default function UserPage() {
   };
 
   const handleConfirmRemoveTunnel = async () => {
-    if (!tunnelToDelete) return;
+    if (!tunnelToDelete || removeTunnelLoading) return;
 
+    setRemoveTunnelLoading(true);
     try {
       const response = await removeUserTunnel({ id: tunnelToDelete.id });
       if (response.code === 0) {
@@ -698,6 +725,8 @@ export default function UserPage() {
       }
     } catch (error) {
       toast.error('删除失败');
+    } finally {
+      setRemoveTunnelLoading(false);
     }
   };
 
@@ -1193,7 +1222,7 @@ export default function UserPage() {
               />
               <DatePicker
                 label="账号过期时间(留空=永不过期)"
-                value={userForm.expTime ? parseDate(userForm.expTime.toISOString().split('T')[0]) as any : null}
+                value={userForm.expTime && formatLocalIsoDate(userForm.expTime) ? parseDate(formatLocalIsoDate(userForm.expTime)) as any : null}
                 onChange={(date) => {
                   if (date) {
                     const jsDate = new Date(date.year, date.month - 1, date.day, 23, 59, 59);
@@ -1394,7 +1423,7 @@ export default function UserPage() {
                     
                     <DatePicker
                       label="到期时间(留空=永久)"
-                      value={tunnelForm.expTime ? parseDate(tunnelForm.expTime.toISOString().split('T')[0]) as any : null}
+                      value={tunnelForm.expTime && formatLocalIsoDate(tunnelForm.expTime) ? parseDate(formatLocalIsoDate(tunnelForm.expTime)) as any : null}
                       onChange={(date) => {
                         if (date) {
                           const jsDate = new Date(date.year, date.month - 1, date.day, 23, 59, 59);
@@ -1613,7 +1642,7 @@ export default function UserPage() {
                   
                   <DatePicker
                     label="到期时间(留空=永久)"
-                    value={editTunnelForm.expTime ? parseDate(new Date(editTunnelForm.expTime).toISOString().split('T')[0]) as any : null}
+                    value={editTunnelForm.expTime && editTunnelForm.expTime > 0 && formatLocalIsoDate(editTunnelForm.expTime) ? parseDate(formatLocalIsoDate(editTunnelForm.expTime)) as any : null}
                     onChange={(date) => {
                       if (date) {
                         const jsDate = new Date(date.year, date.month - 1, date.day, 23, 59, 59);
@@ -1693,6 +1722,7 @@ export default function UserPage() {
             <Button 
               color="danger" 
               onPress={handleConfirmDelete}
+              isLoading={deleteUserLoading}
             >
               确认删除
             </Button>
@@ -1738,6 +1768,7 @@ export default function UserPage() {
             <Button 
               color="danger" 
               onPress={handleConfirmRemoveTunnel}
+              isLoading={removeTunnelLoading}
             >
               确认删除
             </Button>
@@ -2044,13 +2075,15 @@ export default function UserPage() {
                         const curFlow = ln.quotaGb ?? 0;
                         const fRaw = prompt(`「${ln.nodeName}」流量额度(G,0=不限)\n已用的不会清零,这里改的是天花板`, String(curFlow));
                         if (fRaw === null) return;
-                        const flow = Number(fRaw);
-                        if (!(flow >= 0)) { toast.error('流量要填数字'); return; }
+                        if (fRaw.trim() === '') { toast.error('流量要填数字'); return; }
+                        const flow = Number(fRaw.trim());
+                        if (!Number.isFinite(flow) || flow < 0) { toast.error('流量要填数字'); return; }
                         const leftDays = ln.lineExpTime ? Math.max(0, Math.ceil((ln.lineExpTime - Date.now()) / 86400000)) : 0;
                         const dRaw = prompt('还有多少天到期(0=永久)\n从现在起算,不是往原到期上加', String(leftDays));
                         if (dRaw === null) return;
-                        const days = Number(dRaw);
-                        if (!(days >= 0)) { toast.error('天数要填数字'); return; }
+                        if (dRaw.trim() === '') { toast.error('天数要填数字'); return; }
+                        const days = Number(dRaw.trim());
+                        if (!Number.isFinite(days) || days < 0) { toast.error('天数要填数字'); return; }
                         const res = await updateLine(subUserId, ln.nodeId, ln.landingId ?? null, {
                           flow, expTime: days > 0 ? Date.now() + days * 86400000 : 0,
                         });

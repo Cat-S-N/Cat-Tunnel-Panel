@@ -319,6 +319,9 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
             return R.err("转发不存在");
         }
         String v = (link == null || link.trim().isEmpty()) ? null : link.trim();
+        if (v != null && (v.indexOf('\r') >= 0 || v.indexOf('\n') >= 0)) {
+            return R.err("客户端链接不能包含换行符");
+        }
         this.update(new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Forward>()
                 .eq("id", forwardId)
                 .set("client_link", v)

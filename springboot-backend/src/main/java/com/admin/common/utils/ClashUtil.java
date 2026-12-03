@@ -259,7 +259,8 @@ public class ClashUtil {
      * 比实际少,而且完全没有提示。两台机器重名(或者两个落地同名)时就会撞上。
      */
     public static String uniqueName(String name, Set<String> used) {
-        String base = (name == null || name.trim().isEmpty()) ? "node" : name.trim();
+        String cleaned = name == null ? "" : sanitizeProxyName(name);
+        String base = cleaned.isEmpty() ? "node" : cleaned;
         String candidate = base;
         int i = 2;
         while (used.contains(candidate)) {
@@ -268,6 +269,26 @@ public class ClashUtil {
         }
         used.add(candidate);
         return candidate;
+    }
+
+    /** 剔除换行与控制字符，防止脏备注导致 Clash/Mihomo 加载整份配置报错 */
+    private static String sanitizeProxyName(String raw) {
+        StringBuilder sb = new StringBuilder(raw.length());
+        boolean prevWasCtrl = false;
+        for (int i = 0; i < raw.length(); ) {
+            int cp = raw.codePointAt(i);
+            if (Character.isISOControl(cp) || cp == 0x2028 || cp == 0x2029) {
+                if (!prevWasCtrl && sb.length() > 0) {
+                    sb.append(' ');
+                }
+                prevWasCtrl = true;
+            } else {
+                sb.appendCodePoint(cp);
+                prevWasCtrl = false;
+            }
+            i += Character.charCount(cp);
+        }
+        return sb.toString().trim();
     }
 
     /**

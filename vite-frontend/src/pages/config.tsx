@@ -424,16 +424,6 @@ export default function ConfigPage() {
   const [hasChanges, setHasChanges] = useState(false);
   const [originalConfigs, setOriginalConfigs] = useState<Record<string, string>>(initialConfigs);
 
-  useEffect(() => {
-    getVersionInfo(false)
-      .then((res: any) => {
-        if (res.code === 0 && res.data) {
-          setVersionInfo(res.data);
-        }
-      })
-      .catch(() => {});
-  }, []);
-
   const handleRefreshVersion = async () => {
     setRefreshingVersion(true);
     try {

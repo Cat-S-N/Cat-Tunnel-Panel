@@ -3,7 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { Button } from "@heroui/button";
 
 import { Logo } from '@/components/icons';
-import { siteConfig } from '@/config/site';
+import { siteConfig, SITE_CONFIG_UPDATED } from '@/config/site';
 import SkinPicker from '@/components/skin-picker';
 
 export default function H5SimpleLayout({
@@ -13,6 +13,13 @@ export default function H5SimpleLayout({
 }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const [appName, setAppName] = React.useState(siteConfig.name);
+
+  React.useEffect(() => {
+    const onUpdated = () => setAppName(siteConfig.name);
+    window.addEventListener(SITE_CONFIG_UPDATED, onUpdated);
+    return () => window.removeEventListener(SITE_CONFIG_UPDATED, onUpdated);
+  }, []);
   
   // 路由切换时回到顶部，避免上一页滚动位置保留
   React.useEffect(() => {
@@ -45,7 +52,7 @@ export default function H5SimpleLayout({
             </svg>
           </Button>
           <Logo size={20} />
-          <h1 className="text-sm font-bold text-foreground">{siteConfig.name}</h1>
+          <h1 className="text-sm font-bold text-foreground">{appName}</h1>
         </div>
 
         <div className="flex items-center gap-2">
