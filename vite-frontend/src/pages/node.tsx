@@ -11,7 +11,7 @@ import { Alert } from "@heroui/alert";
 import { Progress } from "@heroui/progress";
 import toast from 'react-hot-toast';
 import { copyTextToClipboard } from "@/utils/clipboard";
-import { isValidInstallAddress } from "@/utils/install-address";
+import { isValidInstallAddress, resolveInstallAddressDecision } from "@/utils/install-address";
 import axios from 'axios';
 import NodeMonitorModal from "@/components/node-monitor";
 
@@ -704,29 +704,58 @@ export default function NodePage() {
       // Query the command first so existing roles/configurations retain the old direct-copy path.
       const command = await getNodeInstallCommand(node.id);
       if (command.code === 0 && command.data) {
-        await fetchAndCopyInstallCommand(node, command);
+        const config = await getConfigByName('ip');
+        const decision = resolveInstallAddressDecision(command, config);
+        if (decision === 'confirm') {
+          const rawAddress = typeof config.data === 'string'
+            ? config.data
+            : config.data && typeof config.data === 'object' && 'value' in config.data && typeof config.data.value === 'string'
+              ? config.data.value
+              : '';
+          setPendingInstallNode(node);
+          setInstallAddress(rawAddress.trim());
+          setInstallAddressSaved(false);
+          setInstallAddressError('请输入节点服务器可达的地址。格式为主机名或 IP，可选端口；HTTPS 反向代理请填写后端实际监听地址。');
+          setRetryInstallGeneration(false);
+          setConfirmInstallAddress(true);
+          setInstallCommandModal(true);
+        } else if (decision === 'retry') {
+          setPendingInstallNode(node);
+          setInstallAddressError(`读取节点安装地址失败：${config.msg || '请重试'}`);
+          setRetryInstallGeneration(true);
+          setConfirmInstallAddress(true);
+          setInstallCommandModal(true);
+        } else {
+          // 配置读取失败时保留已有合法命令的直接复制路径，不覆盖全局配置。
+          await fetchAndCopyInstallCommand(node, command);
+        }
         return;
       }
-      if (!/ip/i.test(command.msg || '')) {
+      if (!['NODE_INSTALL_ADDRESS_MISSING', 'NODE_INSTALL_ADDRESS_INVALID'].includes(command.msg || '')) {
         toast.error(command.msg || '获取安装命令失败');
         return;
       }
       const config = await getConfigByName('ip');
       const rawAddress = typeof config.data === 'string'
         ? config.data
-        : config.data && typeof config.data.value === 'string'
+        : config.data && typeof config.data === 'object' && 'value' in config.data && typeof config.data.value === 'string'
           ? config.data.value
           : '';
       const address = config.code === 0 ? rawAddress.trim() : '';
       if (!isValidInstallAddress(address)) {
-        const readFailed = config.code !== 0 && !/配置不存在|配置.*未找到|请先.*设置ip/i.test(config.msg || '');
+        if (config.code !== 0 && config.msg !== '配置不存在') {
+          setPendingInstallNode(node);
+          setInstallAddressError(`读取节点安装地址失败：${config.msg || '请重试'}`);
+          setRetryInstallGeneration(true);
+          setConfirmInstallAddress(true);
+          setInstallCommandModal(true);
+          return;
+        }
         setPendingInstallNode(node);
         setInstallAddress(address);
         setInstallAddressSaved(false);
-        setInstallAddressError(readFailed
-          ? `读取节点安装地址失败：${config.msg || '请重试读取'}`
-          : '请输入节点服务器可达的地址。格式为主机名或 IP，可选端口；HTTPS 反向代理请填写后端实际监听地址。');
-        setRetryInstallGeneration(readFailed);
+        setInstallAddressError('请输入节点服务器可达的地址。格式为主机名或 IP，可选端口；HTTPS 反向代理请填写后端实际监听地址。');
+        setRetryInstallGeneration(false);
         setConfirmInstallAddress(true);
         setInstallCommandModal(true);
         return;
