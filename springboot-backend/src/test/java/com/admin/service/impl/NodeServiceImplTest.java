@@ -189,6 +189,19 @@ class NodeServiceImplTest {
         R valid = nodeService.getInstallCommand(1L);
         assertEquals(0, valid.getCode());
         assertTrue(String.valueOf(valid.getData()).contains("-a panel.example.com:8443 -s secret"));
+
+        for (String invalidAddress : new String[] { "panel.example.com:70000", "panel.example.com:abc", "panel;example.com:6365", "[2001:db8::1]:65536", "[2001:db8::1]:0", "999.1.1.1:443", "bad_domain.example:443" }) {
+            config.setValue(invalidAddress);
+            R rejected = nodeService.getInstallCommand(1L);
+            assertNotEquals(0, rejected.getCode(), invalidAddress);
+            assertEquals("NODE_INSTALL_ADDRESS_INVALID", rejected.getMsg(), invalidAddress);
+        }
+
+        for (String legacyAddress : new String[] { "[2001:db8::1]:7443", "2001:db8::1", "2001:db8::1:7443", "2001:0db8:0000:0000:0000:0000:0000:0001", "panel.example.com", "203.0.113.8:9443" }) {
+            config.setValue(legacyAddress);
+            R accepted = nodeService.getInstallCommand(1L);
+            assertEquals(0, accepted.getCode(), legacyAddress);
+        }
     }
 
     @Test

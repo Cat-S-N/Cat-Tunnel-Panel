@@ -457,9 +457,7 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
             return R.err("NODE_INSTALL_ADDRESS_MISSING");
         }
         String configuredAddress = viteConfig.getValue().trim();
-        if (configuredAddress.contains("://") || configuredAddress.contains("/")
-                || configuredAddress.contains("?") || configuredAddress.contains("#")
-                || configuredAddress.chars().anyMatch(Character::isWhitespace)) {
+        if (!isValidInstallAddress(configuredAddress)) {
             return R.err("NODE_INSTALL_ADDRESS_INVALID");
         }
 
@@ -478,6 +476,80 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
                .append(" -s ").append(node.getSecret());    // 节点密钥
         
         return R.ok(command.toString());
+    }
+
+    /** Strict allow-list matching the address forms supported by the install script and Go client. */
+    private boolean isValidInstallAddress(String address) {
+        if (StrUtil.isBlank(address) || address.length() > 255) return false;
+        if (address.startsWith("[")) {
+            int close = address.indexOf(']');
+            if (close < 0 || address.indexOf(']', close + 1) >= 0) return false;
+            String host = address.substring(1, close);
+            String suffix = address.substring(close + 1);
+            return isValidIpv6(host) && (suffix.isEmpty() || suffix.matches(":(?:[1-9][0-9]{0,4})")
+                    && isValidPort(suffix.substring(1)));
+        }
+
+        if (address.matches("[0-9.]+(?::[0-9]+)?")) {
+            String host = address;
+            String port = null;
+            int colon = address.lastIndexOf(':');
+            if (colon >= 0) {
+                host = address.substring(0, colon);
+                port = address.substring(colon + 1);
+            }
+            return isValidIpv4(host) && (port == null || isValidPort(port));
+        }
+
+        // Existing install.sh accepts and stores raw IPv6 in addition to bracketed IPv6.
+        if (address.matches("[0-9A-Fa-f:]+") && address.indexOf(':') >= 2) {
+            if (isValidIpv6(address)) return true;
+            int colon = address.lastIndexOf(':');
+            String host = address.substring(0, colon);
+            String port = address.substring(colon + 1);
+            return isValidPort(port) && isValidIpv6(host);
+        }
+
+        String host = address;
+        String port = null;
+        int colon = address.lastIndexOf(':');
+        if (colon >= 0) {
+            host = address.substring(0, colon);
+            port = address.substring(colon + 1);
+        }
+        boolean validHost = "localhost".equalsIgnoreCase(host)
+                || host.length() <= 253 && host.matches("(?i)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?");
+        return validHost && (port == null || isValidPort(port));
+    }
+
+    private boolean isValidIpv4(String address) {
+        String[] octets = address.split("\\.", -1);
+        if (octets.length != 4) return false;
+        for (String octet : octets) {
+            if (!octet.matches("[0-9]{1,3}")) return false;
+            int value = Integer.parseInt(octet);
+            if (value > 255) return false;
+        }
+        return true;
+    }
+
+    private boolean isValidIpv6(String address) {
+        if (!address.matches("[0-9A-Fa-f:]+") || address.contains(":::")) return false;
+        String[] halves = address.split("::", -1);
+        if (halves.length > 2) return false;
+        int groups = 0;
+        for (String part : address.split(":")) {
+            if (part.isEmpty()) continue;
+            if (!part.matches("[0-9A-Fa-f]{1,4}")) return false;
+            groups++;
+        }
+        return halves.length == 2 ? groups < 8 : groups == 8;
+    }
+
+    private boolean isValidPort(String port) {
+        if (!port.matches("[0-9]{1,5}")) return false;
+        int value = Integer.parseInt(port);
+        return value >= 1 && value <= 65535;
     }
 
     /**

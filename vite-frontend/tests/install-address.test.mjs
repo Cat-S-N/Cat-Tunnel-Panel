@@ -21,7 +21,7 @@ describe("node install address validation", () => {
   });
 
   it("rejects schemes, paths, malformed hosts and invalid ports", () => {
-    for (const address of ["https://panel.example.com", "panel.example.com/path", "panel.example.com:0", "panel.example.com:65536", "999.1.1.1", "[not-ipv6]:443", ""]) {
+    for (const address of ["https://panel.example.com", "panel.example.com/path", "panel.example.com:0", "panel.example.com:65536", "999.1.1.1", "999.1.1.1:443", "bad_domain.example:443", "panel;example.com:6365", "[2001:db8::1]:65536", "[not-ipv6]:443", ""]) {
       assert.equal(isValidInstallAddress(address), false, address);
     }
   });
