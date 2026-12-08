@@ -11,6 +11,7 @@ import { Alert } from "@heroui/alert";
 import { Progress } from "@heroui/progress";
 import toast from 'react-hot-toast';
 import { copyTextToClipboard } from "@/utils/clipboard";
+import { isValidInstallAddress } from "@/utils/install-address";
 import axios from 'axios';
 import NodeMonitorModal from "@/components/node-monitor";
 
@@ -24,6 +25,7 @@ import {
   deleteNode,
   getNodeInstallCommand,
   updateConfig,
+  getConfigByName,
   getInboundList
 } from "@/api";
 
@@ -167,6 +169,14 @@ export default function NodePage() {
   // 安装命令相关状态
   const [installCommandModal, setInstallCommandModal] = useState(false);
   const [installCommand, setInstallCommand] = useState('');
+  const [installAddress, setInstallAddress] = useState('');
+  const [confirmInstallAddress, setConfirmInstallAddress] = useState(false);
+  const [savingInstallAddress, setSavingInstallAddress] = useState(false);
+  const [installAddressError, setInstallAddressError] = useState('');
+  const [pendingInstallNode, setPendingInstallNode] = useState<Node | null>(null);
+  const [installAddressSaved, setInstallAddressSaved] = useState(false);
+  const [retryInstallGeneration, setRetryInstallGeneration] = useState(false);
+  const [showInstallCommand, setShowInstallCommand] = useState(false);
   const [currentNodeName, setCurrentNodeName] = useState('');
   
   const websocketRef = useRef<WebSocket | null>(null);
@@ -604,48 +614,164 @@ export default function NodePage() {
   // 兼容 http(非安全上下文)的复制:见 @/utils/clipboard
   const copyText = (text: string): Promise<boolean> => copyTextToClipboard(text);
 
+  const closeInstallDialog = () => {
+    setInstallCommandModal(false);
+    setConfirmInstallAddress(false);
+    setPendingInstallNode(null);
+    setInstallAddress('');
+    setInstallAddressError('');
+    setInstallAddressSaved(false);
+    setRetryInstallGeneration(false);
+    setShowInstallCommand(false);
+    setInstallCommand('');
+    setCurrentNodeName('');
+  };
+
+  const fetchAndCopyInstallCommand = async (node: Node, knownResponse?: any, addressWasSaved = installAddressSaved): Promise<boolean> => {
+    try {
+      const res = knownResponse || await getNodeInstallCommand(node.id);
+      if (res.code !== 0 || !res.data) {
+        const message = res.msg || '获取安装命令失败';
+        toast.error(message);
+        setInstallAddressError(addressWasSaved ? `地址已保存，但生成命令失败：${message}` : '生成安装命令失败，可重试。');
+        setRetryInstallGeneration(addressWasSaved);
+        if (addressWasSaved) {
+          setConfirmInstallAddress(true);
+          setInstallCommandModal(true);
+        }
+        return false;
+      }
+      setInstallAddressError('');
+      setInstallCommand(res.data);
+      setRetryInstallGeneration(false);
+      if (await copyText(res.data)) {
+        setCopiedNodeId(node.id);
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = window.setTimeout(() => {
+          setCopiedNodeId(null);
+          copyTimerRef.current = null;
+        }, 2000);
+        toast.success('安装命令已复制到剪贴板');
+        closeInstallDialog();
+      } else {
+        setCurrentNodeName(node.name);
+        setManualCopied(false);
+        setShowInstallCommand(true);
+        setConfirmInstallAddress(false);
+        setInstallCommandModal(true);
+      }
+      return true;
+    } catch {
+      const message = '生成安装命令时网络错误，请重试。';
+      toast.error(message);
+      setInstallAddressError(addressWasSaved ? `地址已保存，但${message}` : message);
+      setRetryInstallGeneration(addressWasSaved);
+      if (addressWasSaved) {
+        setConfirmInstallAddress(true);
+        setInstallCommandModal(true);
+      }
+      return false;
+    }
+  };
+
+  const handleViewInstallCommand = async (node: Node) => {
+    try {
+      const res = await getNodeInstallCommand(node.id);
+      if (res.code !== 0 || !res.data) {
+        toast.error(res.msg || '获取安装命令失败');
+        return;
+      }
+      setCurrentNodeName(node.name);
+      setInstallCommand(res.data);
+      setManualCopied(false);
+      setConfirmInstallAddress(false);
+      setShowInstallCommand(true);
+      setInstallCommandModal(true);
+    } catch {
+      toast.error('获取安装命令失败，请重试');
+    }
+  };
+
   // 复制安装命令
   const handleCopyInstallCommand = async (node: Node) => {
     if (node.copyLoading) return;
+    setRetryInstallGeneration(false);
     setNodeList(prev => prev.map(n => 
       n.id === node.id ? { ...n, copyLoading: true } : n
     ));
     
     try {
-      let res = await getNodeInstallCommand(node.id);
-      // 面板地址(网站配置的 ip)没设时,自动用当前访问域名 + 后端默认口 6365 填好再重试,
-      // 免得用户手配或手打命令(手打易带 http:// 导致节点离线)
-      if (res.code !== 0 && String(res.msg || "").includes("ip")) {
-        await updateConfig("ip", `${window.location.hostname}:6365`);
-        res = await getNodeInstallCommand(node.id);
+      // Query the command first so existing roles/configurations retain the old direct-copy path.
+      const command = await getNodeInstallCommand(node.id);
+      if (command.code === 0 && command.data) {
+        await fetchAndCopyInstallCommand(node, command);
+        return;
       }
-      if (res.code === 0 && res.data) {
-        if (await copyText(res.data)) {
-          setCopiedNodeId(node.id);
-          if (copyTimerRef.current !== null) {
-            window.clearTimeout(copyTimerRef.current);
-          }
-          copyTimerRef.current = window.setTimeout(() => {
-            setCopiedNodeId(null);
-            copyTimerRef.current = null;
-          }, 2000);
-          toast.success('安装命令已复制到剪贴板');
-        } else {
-          // 复制失败，显示安装命令模态框让用户手动选择
-          setInstallCommand(res.data);
-          setCurrentNodeName(node.name);
-          setManualCopied(false);
-          setInstallCommandModal(true);
-        }
-      } else {
-        toast.error(res.msg || '获取安装命令失败');
+      if (!/ip/i.test(command.msg || '')) {
+        toast.error(command.msg || '获取安装命令失败');
+        return;
       }
+      const config = await getConfigByName('ip');
+      const rawAddress = typeof config.data === 'string'
+        ? config.data
+        : config.data && typeof config.data.value === 'string'
+          ? config.data.value
+          : '';
+      const address = config.code === 0 ? rawAddress.trim() : '';
+      if (!isValidInstallAddress(address)) {
+        const readFailed = config.code !== 0 && !/配置不存在|配置.*未找到|请先.*设置ip/i.test(config.msg || '');
+        setPendingInstallNode(node);
+        setInstallAddress(address);
+        setInstallAddressSaved(false);
+        setInstallAddressError(readFailed
+          ? `读取节点安装地址失败：${config.msg || '请重试读取'}`
+          : '请输入节点服务器可达的地址。格式为主机名或 IP，可选端口；HTTPS 反向代理请填写后端实际监听地址。');
+        setRetryInstallGeneration(readFailed);
+        setConfirmInstallAddress(true);
+        setInstallCommandModal(true);
+        return;
+      }
+      await fetchAndCopyInstallCommand(node);
     } catch (error) {
-      toast.error('获取安装命令失败');
+      setPendingInstallNode(node);
+      setInstallAddressSaved(false);
+      setInstallAddressError('读取节点安装地址失败，请重试。');
+      setConfirmInstallAddress(true);
+      setInstallCommandModal(true);
+      setRetryInstallGeneration(true);
+      toast.error('读取节点安装地址失败，请重试');
     } finally {
       setNodeList(prev => prev.map(n => 
         n.id === node.id ? { ...n, copyLoading: false } : n
       ));
+    }
+  };
+
+  const handleSaveInstallAddress = async () => {
+    if (!pendingInstallNode || savingInstallAddress) return;
+    if (!isValidInstallAddress(installAddress)) {
+      setInstallAddressError('地址格式无效。请使用 host[:port]，IPv6 请写成 [地址]:端口；端口范围为 1–65535。');
+      return;
+    }
+    setSavingInstallAddress(true);
+    setInstallAddressError('');
+    try {
+      const saved = await updateConfig('ip', installAddress.trim());
+      if (saved.code !== 0) {
+        setInstallAddressError(`保存失败：${saved.msg || '服务器未接受该地址'}。修正后可重试。`);
+        return;
+      }
+      setInstallAddressSaved(true);
+      setRetryInstallGeneration(true);
+      const generated = await fetchAndCopyInstallCommand(pendingInstallNode, undefined, true);
+      if (generated) setPendingInstallNode(null);
+    } catch {
+      setInstallAddressError(installAddressSaved
+        ? '地址已保存，但生成命令时网络错误。可以重试生成。'
+        : '保存失败：网络错误。地址仍保留在此处，可重试保存。');
+      if (installAddressSaved) setRetryInstallGeneration(true);
+    } finally {
+      setSavingInstallAddress(false);
     }
   };
 
@@ -654,7 +780,7 @@ export default function NodePage() {
     if (await copyText(installCommand)) {
       setManualCopied(true);
       toast.success('安装命令已复制到剪贴板');
-      setInstallCommandModal(false);
+      closeInstallDialog();
     } else {
       toast.error('复制失败，请手动选择文本复制');
     }
@@ -1262,6 +1388,15 @@ export default function NodePage() {
                       </Button>
                       <Button
                         size="sm"
+                        variant="light"
+                        onPress={() => handleViewInstallCommand(node)}
+                        aria-label={`查看 ${node.name} 安装命令`}
+                        className="min-w-0 px-2 min-h-8"
+                      >
+                        查看
+                      </Button>
+                      <Button
+                        size="sm"
                         variant="flat"
                         color="primary"
                         onPress={() => handleEdit(node)}
@@ -1616,19 +1751,34 @@ export default function NodePage() {
           </ModalContent>
         </Modal>
 
-        {/* 安装命令模态框 */}
+        {/* 安装命令与地址确认 */}
         <Modal 
           isOpen={installCommandModal} 
-          onClose={() => setInstallCommandModal(false)}
+          onClose={closeInstallDialog}
           size="2xl"
         scrollBehavior="outside"
         backdrop="blur"
         placement="center"
         >
           <ModalContent>
-            <ModalHeader>安装命令 - {currentNodeName}</ModalHeader>
+            <ModalHeader>{confirmInstallAddress ? '确认节点安装地址' : `安装命令 - ${currentNodeName}`}</ModalHeader>
             <ModalBody>
-              <div className="space-y-4">
+              {confirmInstallAddress ? <div className="space-y-4">
+                <Alert color="warning" title="需要确认节点可达地址">
+                  此地址用于节点连接面板后端。HTTPS 反向代理和自定义端口请填写节点实际可访问的后端地址；不会自动猜测端口。
+                </Alert>
+                <Input
+                  label="节点安装地址"
+                  placeholder="panel.example.com:6365 或 [2001:db8::1]:6365"
+                  value={installAddress}
+                  onValueChange={setInstallAddress}
+                  isInvalid={!!installAddressError && !isValidInstallAddress(installAddress)}
+                  errorMessage={installAddressError}
+                  description="填写主机名或 IP，可选端口；IPv6 请用方括号。不要填写 https:// 或路径。"
+                  autoComplete="url"
+                />
+                {installAddressError && isValidInstallAddress(installAddress) && <Alert color="danger" title={installAddressError} />}
+              </div> : showInstallCommand ? <div className="space-y-4">
                 <p className="text-sm text-default-600">
                   请复制以下安装命令到服务器上执行：
                 </p>
@@ -1658,19 +1808,32 @@ export default function NodePage() {
                 <div className="text-xs text-default-500">
                   💡 提示：如果复制按钮失效，请手动选择上方文本进行复制
                 </div>
-              </div>
+              </div> : <div className="space-y-4">
+                <p className="text-sm text-default-600">命令已复制。需要查看或再次复制时可在此打开。</p>
+                <Button variant="flat" onPress={() => setShowInstallCommand(true)}>查看安装命令</Button>
+              </div>}
             </ModalBody>
             <ModalFooter>
-              <Button
+              {confirmInstallAddress ? <>
+                <Button variant="flat" onPress={closeInstallDialog}>取消</Button>
+                {retryInstallGeneration ? <Button color="primary" onPress={async () => {
+                  if (installAddressSaved && pendingInstallNode) {
+                    await fetchAndCopyInstallCommand(pendingInstallNode);
+                  } else if (pendingInstallNode) {
+                    setInstallAddressError('');
+                    await handleCopyInstallCommand(pendingInstallNode);
+                  }
+                }}>重试</Button> : <Button color="primary" isLoading={savingInstallAddress} onPress={handleSaveInstallAddress}>{installAddressSaved ? '重试生成并复制命令' : '保存地址并生成命令'}</Button>}
+              </> : <Button
                 variant="flat"
-                onPress={() => setInstallCommandModal(false)}
+                onPress={closeInstallDialog}
               >
                 关闭
-              </Button>
+              </Button>}
             </ModalFooter>
           </ModalContent>
         </Modal>
       </div>
     
   );
-} 
+}
