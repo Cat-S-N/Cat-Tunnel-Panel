@@ -43,4 +43,4 @@ jobs:
         run: npm run build
 
       - name: Test paired image manifest fixtures
-        run: python3 -m unittest discover -s tools -p 'test_image_manifest.py' -v
+        run: python3 -m unittest discover -s tools -p 'test_*image_manifest.py' -v

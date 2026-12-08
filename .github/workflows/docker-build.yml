@@ -414,35 +414,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if git ls-remote --exit-code --heads origin image-manifests >/dev/null 2>&1; then
-            git fetch origin image-manifests:refs/remotes/origin/image-manifests
-            git switch --force-create image-manifests --track origin/image-manifests
-          else
-            git switch --orphan image-manifests
-            git rm -rf . >/dev/null 2>&1 || true
-          fi
-          cp "$RUNNER_TEMP/stable.json" stable.json.new
-          mv stable.json.new stable.json
-          if ! git fetch origin "${{ github.sha }}:refs/remotes/origin/publish-source"; then
-            git fetch origin main
-            git branch -f refs/remotes/origin/publish-source FETCH_HEAD
-          fi
-          current_commit=$(git show origin/image-manifests:stable.json 2>/dev/null | jq -r '.sourceCommit // empty' || true)
-          git add stable.json
-          if git diff --cached --quiet; then
-            echo "Stable manifest already points at this image pair."
-            exit 0
-          fi
-          if [[ -n "$current_commit" ]] && git merge-base --is-ancestor "$current_commit" refs/remotes/origin/publish-source 2>/dev/null; then
-            : # current is an ancestor; the new source commit advances the stable pointer.
-          elif [[ -n "$current_commit" && "$current_commit" != "${{ github.sha }}" ]]; then
-            echo "Refusing to replace manifest from $current_commit with non-descendant ${GITHUB_SHA}." >&2
-            exit 1
-          fi
-          git -c user.name="github-actions[bot]" \
-              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-              commit -m "Publish image pair for ${{ github.sha }}"
-          git push origin HEAD:image-manifests
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+          python3 tools/publish_image_manifest.py \
+            --repo "$GITHUB_WORKSPACE" \
+            --manifest "$RUNNER_TEMP/stable.json" \
+            --commit "$GITHUB_SHA" \
+            --remote origin \
+            --branch image-manifests
 
   update-release-gost:
     name: Update GOST Binaries in Release
