@@ -72,6 +72,7 @@ export default function NodeMonitorModal({ node, onClose }: { node: any | null; 
   const [points, setPoints] = useState<any[]>([]);
   const [error, setError] = useState("");
   const [probe, setProbe] = useState<any>(null);
+  const [probeError, setProbeError] = useState("");
   const [step, setStep] = useState(60);
   const [reloadTick, setReloadTick] = useState(0);
   const [cmdCopied, setCmdCopied] = useState(false);
@@ -92,6 +93,8 @@ export default function NodeMonitorModal({ node, onClose }: { node: any | null; 
     let alive = true;
     setLoading(true);
     setError("");
+    setProbe(null);
+    setProbeError("");
     getNodeMetrics(node.id, range)
       .then((res: any) => {
         if (!alive) return;
@@ -105,8 +108,15 @@ export default function NodeMonitorModal({ node, onClose }: { node: any | null; 
       .catch(() => alive && setError("网络请求异常，获取历史指标失败"))
       .finally(() => alive && setLoading(false));
     getNodeProbes(node.id, range)
-      .then((res: any) => alive && res.code === 0 && setProbe(res.data))
-      .catch(() => {});
+      .then((res: any) => {
+        if (!alive) return;
+        if (res.code === 0) {
+          setProbe(res.data);
+        } else {
+          setProbeError(res.msg || "获取延迟监测失败");
+        }
+      })
+      .catch(() => alive && setProbeError("网络请求异常，获取延迟监测失败"));
     return () => { alive = false; };
   }, [node?.id, range, reloadTick]);
 
@@ -270,7 +280,15 @@ export default function NodeMonitorModal({ node, onClose }: { node: any | null; 
               </div>
             </div>
           )}
-          {!loading && probe && (
+          {!loading && probeError && (
+            <div className="tms-inline-alert-danger rounded-lg border border-danger/40 bg-danger/10 p-3 mt-1 flex items-center justify-between gap-3 flex-wrap" role="alert">
+              <span className="text-xs text-danger">{probeError}</span>
+              <Button size="sm" color="danger" variant="flat" onPress={() => setReloadTick((v) => v + 1)}>
+                重试延迟监测
+              </Button>
+            </div>
+          )}
+          {!loading && !probeError && probe && (
             <div className="tms-subpanel-card rounded-xl border border-divider bg-content1/60 p-3 mt-1">
               <div className="text-xs font-medium text-default-600 mb-2">延迟(TCP 建连,毫秒) · 每 5 分钟测一次</div>
               {!probe.supported ? (

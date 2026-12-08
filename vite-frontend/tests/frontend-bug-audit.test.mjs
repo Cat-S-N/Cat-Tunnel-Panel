@@ -557,4 +557,16 @@ describe("前端与 Nginx 全栈审计回归测试", () => {
       "forward.tsx SortableForwardCard 必须先调用 useSortable 再做空返回判断",
     );
   });
+
+  it("节点历史监控切换范围时清空旧探测数据，且探测请求失败可见并支持重试", () => {
+    const monitorTsx = fs.readFileSync(
+      path.resolve(FRONTEND_ROOT, "src/components/node-monitor.tsx"),
+      "utf8",
+    );
+    assert.match(monitorTsx, /setProbe\(null\);\s*setProbeError\(""\);/);
+    assert.match(monitorTsx, /setProbeError\(res\.msg \|\| "获取延迟监测失败"\)/);
+    assert.match(monitorTsx, /setProbeError\("网络请求异常，获取延迟监测失败"\)/);
+    assert.match(monitorTsx, /!loading && probeError[\s\S]*?重试延迟监测/);
+    assert.match(monitorTsx, /!loading && !probeError && probe/);
+  });
 });
