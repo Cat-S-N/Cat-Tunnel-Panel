@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
   packages: write
 
 jobs:
@@ -180,6 +180,9 @@ jobs:
   build-vite:
     name: Build & Push Vite Frontend
     needs: [check-version, frontend-check]
+    outputs:
+      source_commit: ${{ steps.digest.outputs.source_commit }}
+      image_digest: ${{ steps.digest.outputs.image_digest }}
     # 镜像每次推 main 都重建::latest 必须始终等于 main 的代码。
     # 以前这里挂在 should_build 上(只有 VERSION 变了才建),导致 tag 一建好、
     # 后续所有提交都跳过构建 —— 重装面板拿到的还是旧镜像,前端改动全丢。
@@ -214,13 +217,32 @@ jobs:
           fi
           docker buildx build \
             --platform linux/amd64,linux/arm64 \
+            --provenance=false \
+            --annotation "index:org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --build-arg BUILD_COMMIT="${GITHUB_SHA:0:7}" \
+            --metadata-file /tmp/frontend-metadata.json \
             --push \
             $TAGS \
             ./vite-frontend
 
+      - name: Validate and record frontend multi-arch digest
+        id: digest
+        env:
+          SOURCE_COMMIT: ${{ github.sha }}
+        run: |
+          digest=$(jq -er '.["containerimage.digest"] | select(test("^sha256:[a-f0-9]{64}$"))' /tmp/frontend-metadata.json)
+          docker buildx imagetools inspect --raw "ghcr.io/cat-s-n/vite-frontend@${digest}" > /tmp/frontend-index.json
+          jq -e --arg sha "$SOURCE_COMMIT" '.annotations["org.opencontainers.image.revision"] == $sha' /tmp/frontend-index.json
+          jq -e '[.manifests[].platform | select(.os == "linux" and (.architecture == "amd64" or .architecture == "arm64")) | .architecture] | unique == ["amd64", "arm64"]' /tmp/frontend-index.json
+          echo "source_commit=${SOURCE_COMMIT}" >> "$GITHUB_OUTPUT"
+          echo "image_digest=${digest}" >> "$GITHUB_OUTPUT"
+
   build-java:
     name: Build & Push Spring Boot Backend
     needs: [check-version, frontend-check]
+    outputs:
+      source_commit: ${{ steps.digest.outputs.source_commit }}
+      image_digest: ${{ steps.digest.outputs.image_digest }}
     # 同上:每次推 main 都重建,保证 :latest 是最新代码
     runs-on: ubuntu-latest
     steps:
@@ -271,11 +293,26 @@ jobs:
           # 注入构建标识:面板拿它跟 GitHub 上 main 的最新 commit 比,判断有没有新版本
           docker buildx build \
             --platform linux/amd64,linux/arm64 \
+            --provenance=false \
+            --annotation "index:org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --metadata-file /tmp/backend-metadata.json \
             --push \
             --build-arg BUILD_COMMIT="${GITHUB_SHA:0:7}" \
             --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             $TAGS \
             ./springboot-backend
+
+      - name: Validate and record backend multi-arch digest
+        id: digest
+        env:
+          SOURCE_COMMIT: ${{ github.sha }}
+        run: |
+          digest=$(jq -er '.["containerimage.digest"] | select(test("^sha256:[a-f0-9]{64}$"))' /tmp/backend-metadata.json)
+          docker buildx imagetools inspect --raw "ghcr.io/cat-s-n/springboot-backend@${digest}" > /tmp/backend-index.json
+          jq -e --arg sha "$SOURCE_COMMIT" '.annotations["org.opencontainers.image.revision"] == $sha' /tmp/backend-index.json
+          jq -e '[.manifests[].platform | select(.os == "linux" and (.architecture == "amd64" or .architecture == "arm64")) | .architecture] | unique == ["amd64", "arm64"]' /tmp/backend-index.json
+          echo "source_commit=${SOURCE_COMMIT}" >> "$GITHUB_OUTPUT"
+          echo "image_digest=${digest}" >> "$GITHUB_OUTPUT"
 
   create-release:
     name: Create Release and Tag
@@ -346,6 +383,66 @@ jobs:
           gh release upload "${VERSION}" ./gost.sql --clobber
           
           echo "✅ 所有文件已上传到 Release ${VERSION}"
+
+  publish-image-manifest:
+    name: Publish Paired Image Manifest
+    needs: [check-version, build-vite, build-java]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: paired-image-manifest
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate pair and prepare stable manifest
+        env:
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: |
+          test "${{ needs.build-vite.outputs.source_commit }}" = "$EXPECTED_COMMIT"
+          test "${{ needs.build-java.outputs.source_commit }}" = "$EXPECTED_COMMIT"
+          python3 tools/create_image_manifest.py \
+            "$EXPECTED_COMMIT" \
+            "${{ needs.build-vite.outputs.image_digest }}" \
+            "${{ needs.build-java.outputs.image_digest }}" \
+            "$RUNNER_TEMP/stable.json"
+
+      - name: Atomically publish stable manifest ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git ls-remote --exit-code --heads origin image-manifests >/dev/null 2>&1; then
+            git fetch origin image-manifests:refs/remotes/origin/image-manifests
+            git switch --force-create image-manifests --track origin/image-manifests
+          else
+            git switch --orphan image-manifests
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+          cp "$RUNNER_TEMP/stable.json" stable.json.new
+          mv stable.json.new stable.json
+          if ! git fetch origin "${{ github.sha }}:refs/remotes/origin/publish-source"; then
+            git fetch origin main
+            git branch -f refs/remotes/origin/publish-source FETCH_HEAD
+          fi
+          current_commit=$(git show origin/image-manifests:stable.json 2>/dev/null | jq -r '.sourceCommit // empty' || true)
+          git add stable.json
+          if git diff --cached --quiet; then
+            echo "Stable manifest already points at this image pair."
+            exit 0
+          fi
+          if [[ -n "$current_commit" ]] && git merge-base --is-ancestor "$current_commit" refs/remotes/origin/publish-source 2>/dev/null; then
+            : # current is an ancestor; the new source commit advances the stable pointer.
+          elif [[ -n "$current_commit" && "$current_commit" != "${{ github.sha }}" ]]; then
+            echo "Refusing to replace manifest from $current_commit with non-descendant ${GITHUB_SHA}." >&2
+            exit 1
+          fi
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "Publish image pair for ${{ github.sha }}"
+          git push origin HEAD:image-manifests
 
   update-release-gost:
     name: Update GOST Binaries in Release
