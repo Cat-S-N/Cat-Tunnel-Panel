@@ -67,6 +67,32 @@ jobs:
             echo "tag_exists=false" >> $GITHUB_OUTPUT
           fi
 
+  frontend-check:
+    name: Frontend Regression and Build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: vite-frontend/package-lock.json
+
+      - name: Install locked dependencies
+        working-directory: ./vite-frontend
+        run: npm ci --legacy-peer-deps
+
+      - name: Run frontend regression tests
+        working-directory: ./vite-frontend
+        run: npm test
+
+      - name: Build frontend
+        working-directory: ./vite-frontend
+        run: npm run build
+
   build-gost:
     name: Build & Compress GOST Binary
     needs: check-version
@@ -153,7 +179,7 @@ jobs:
 
   build-vite:
     name: Build & Push Vite Frontend
-    needs: check-version
+    needs: [check-version, frontend-check]
     # 镜像每次推 main 都重建::latest 必须始终等于 main 的代码。
     # 以前这里挂在 should_build 上(只有 VERSION 变了才建),导致 tag 一建好、
     # 后续所有提交都跳过构建 —— 重装面板拿到的还是旧镜像,前端改动全丢。
@@ -194,7 +220,7 @@ jobs:
 
   build-java:
     name: Build & Push Spring Boot Backend
-    needs: check-version
+    needs: [check-version, frontend-check]
     # 同上:每次推 main 都重建,保证 :latest 是最新代码
     runs-on: ubuntu-latest
     steps:
