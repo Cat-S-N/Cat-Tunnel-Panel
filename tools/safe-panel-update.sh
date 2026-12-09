@@ -230,19 +230,24 @@ wait_backend() {
   pass=$(docker exec springboot-backend printenv DB_PASSWORD) || return 1
   local deadline=$((SECONDS + UPDATE_TIMEOUT)) schema_ready=0 http_ready=0
   while (( SECONDS < deadline )); do
-    if docker exec -e MYSQL_PWD="$pass" gost-mysql mysql -N -u "$user" "$db" -e \
-      "SELECT IF(COUNT(*)=3,1,0) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('user','node','user_tunnel')" 2>/dev/null | grep -qx 1; then
+    local query_result
+    query_result=$(docker exec -e MYSQL_PWD="$pass" gost-mysql mysql -N -u "$user" "$db" -e \
+      "SELECT IF(COUNT(*)=3,1,0) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('user','node','user_tunnel')" 2>/dev/null) || query_result=''
+    if [[ "$query_result" == 1 ]]; then
       schema_ready=1
       for pair in 'user:user' 'user:pwd' 'user:quantumult_x_enabled' 'forward:client_link' 'node:version' 'inbound_user:sub_token'; do
         table=${pair%%:*}; column=${pair#*:}
-        if ! docker exec -e MYSQL_PWD="$pass" gost-mysql mysql -N -u "$user" "$db" -e \
-          "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='$table' AND column_name='$column'" 2>/dev/null | grep -qx 1; then
+        query_result=$(docker exec -e MYSQL_PWD="$pass" gost-mysql mysql -N -u "$user" "$db" -e \
+          "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='$table' AND column_name='$column'" 2>/dev/null) || query_result=''
+        if [[ "$query_result" != 1 ]]; then
           schema_ready=0
           break
         fi
       done
     fi
-    if curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:${BACKEND_PORT:-6365}/flow/test" 2>/dev/null | grep -qi test; then
+    local http_body
+    http_body=$(curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:${BACKEND_PORT:-6365}/flow/test" 2>/dev/null) || http_body=''
+    if [[ "$http_body" == *[Tt][Ee][Ss][Tt]* ]]; then
       http_ready=1
     fi
     [[ "$schema_ready" == 1 && "$http_ready" == 1 ]] && break
@@ -269,7 +274,9 @@ wait_backend() {
 wait_frontend() {
   local deadline=$((SECONDS + UPDATE_TIMEOUT))
   while (( SECONDS < deadline )); do
-    if curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:${FRONTEND_PORT:-6366}/" 2>/dev/null | grep -qi '<html'; then
+    local html
+    html=$(curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:${FRONTEND_PORT:-6366}/" 2>/dev/null) || html=''
+    if [[ "$html" == *'<html'* || "$html" == *'<HTML'* ]]; then
       return 0
     fi
     sleep 3
