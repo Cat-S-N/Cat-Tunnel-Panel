@@ -158,9 +158,9 @@ assert_old_pair_healthy
 echo 'PASS: digest pre-pull failure preserved old app IDs, DB identity, login and non-empty subscription'
 
 write_manifest "$broken_digest" "$frontend_digest"
-if "$TMS_HELPER_UNDER_TEST" >"$TMP/backend-failure.log" 2>&1; then echo 'expected candidate backend readiness failure'; exit 1; fi
-grep -q 'Container springboot-backend Started' "$TMP/backend-failure.log"
-grep -q 'restoring recorded app images' "$TMP/backend-failure.log"
+if "$TMS_HELPER_UNDER_TEST" >"$TMP/backend-failure.log" 2>&1; then cat "$TMP/backend-failure.log"; echo 'expected candidate backend readiness failure'; exit 1; fi
+if ! grep -q 'Container springboot-backend Started' "$TMP/backend-failure.log"; then cat "$TMP/backend-failure.log" >&2; echo 'candidate backend was not started' >&2; exit 1; fi
+if ! grep -q 'restoring recorded app images' "$TMP/backend-failure.log"; then cat "$TMP/backend-failure.log" >&2; echo 'rollback path was not entered' >&2; exit 1; fi
 assert_old_pair_healthy
 [[ ! -e "$TMS_UPDATE_STATE_DIR/rollback.env" ]]
 echo 'PASS: failed candidate backend restored exact old app image IDs; DB, login and subscription verified'
