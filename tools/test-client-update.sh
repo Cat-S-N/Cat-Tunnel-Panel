@@ -98,8 +98,13 @@ docker compose -p "$NAME" -f docker-compose.yml --env-file .env up -d registry
 for i in $(seq 1 30); do curl -fsS http://127.0.0.1:25000/v2/ >/dev/null && break; sleep 1; done
 docker tag ghcr.io/cat-s-n/springboot-backend:latest localhost:25000/tms/backend:old
 docker tag ghcr.io/cat-s-n/vite-frontend:latest localhost:25000/tms/frontend:old
-docker push localhost:25000/tms/backend:old
-docker push localhost:25000/tms/frontend:old
+backend_push=$(docker push localhost:25000/tms/backend:old 2>&1)
+printf '%s\n' "$backend_push"
+frontend_push=$(docker push localhost:25000/tms/frontend:old 2>&1)
+printf '%s\n' "$frontend_push"
+backend_digest=$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}).*/\1/p' <<<"$backend_push" | tail -n1)
+frontend_digest=$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}).*/\1/p' <<<"$frontend_push" | tail -n1)
+[[ "$backend_digest" =~ ^sha256:[a-f0-9]{64}$ && "$frontend_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
 backend_health=$(curl -fsS http://127.0.0.1:26365/flow/test)
 [[ "$backend_health" == *[Tt][Ee][Ss][Tt]* ]]
 frontend_html=$(curl -fsS http://127.0.0.1:26366/)
@@ -114,11 +119,6 @@ backend_before=$(docker inspect -f '{{.Id}}' springboot-backend)
 frontend_before=$(docker inspect -f '{{.Id}}' vite-frontend)
 backend_image_before=$(docker inspect -f '{{.Image}}' springboot-backend)
 frontend_image_before=$(docker inspect -f '{{.Image}}' vite-frontend)
-backend_ref=$(docker image inspect -f '{{index .RepoDigests 0}}' localhost:25000/tms/backend:old)
-frontend_ref=$(docker image inspect -f '{{index .RepoDigests 0}}' localhost:25000/tms/frontend:old)
-backend_digest=${backend_ref##*@}
-frontend_digest=${frontend_ref##*@}
-[[ "$backend_digest" =~ ^sha256:[a-f0-9]{64}$ && "$frontend_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
 assert_old_pair_healthy(){
   [[ $(docker inspect -f '{{.Id}}' gost-mysql) == "$db_before" ]]
   [[ $(docker inspect -f '{{.Image}}' springboot-backend) == "$backend_image_before" ]]
@@ -137,9 +137,9 @@ FROM localhost:25000/tms/backend:old
 ENTRYPOINT ["/bin/sh", "-c", "exit 42"]
 DOCKERFILE
 docker build -f "$TMP/panel/Dockerfile.failed-backend" -t localhost:25000/tms/backend:failed "$TMP/panel"
-docker push localhost:25000/tms/backend:failed
-broken_ref=$(docker image inspect -f '{{index .RepoDigests 0}}' localhost:25000/tms/backend:failed)
-broken_digest=${broken_ref##*@}
+broken_push=$(docker push localhost:25000/tms/backend:failed 2>&1)
+printf '%s\n' "$broken_push"
+broken_digest=$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}).*/\1/p' <<<"$broken_push" | tail -n1)
 [[ "$broken_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
 
 # Test-only helper copy: retain production validation and switch logic; redirect
