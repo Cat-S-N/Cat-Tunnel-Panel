@@ -14,7 +14,6 @@ import DefaultLayout from "@/layouts/default";
 import { login, LoginData, register, RegisterData, checkCaptcha, getConfigByName } from "@/api";
 import { evaluatePasswordStrength } from "@/utils/password";
 import "@/utils/tac.css";
-import "@/utils/tac.min.js";
 import bgImage from "@/images/bg.jpg";
 
 
@@ -99,6 +98,7 @@ export default function IndexPage() {
   const tacInstanceRef = useRef<any>(null);
   const captchaContainerRef = useRef<HTMLDivElement>(null);
   const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
   const passwordInputRef = useRef<HTMLInputElement>(null);
   const [isWebView, setIsWebView] = useState(false);
 
@@ -138,7 +138,9 @@ export default function IndexPage() {
 
   // 清理验证码实例
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       destroyTacInstance();
     };
   }, []);
@@ -202,11 +204,18 @@ export default function IndexPage() {
 
   // 初始化验证码
   const initCaptcha = async () => {
-    if (!window.TAC || !captchaContainerRef.current) {
-      return;
-    }
-
     try {
+      if (!window.TAC) {
+        // @ts-expect-error Vite bundles this local JavaScript file as a lazy module.
+        await import("@/utils/tac.min.js");
+      }
+
+      // The component may unmount while the lazy chunk is downloading.
+      if (!mountedRef.current || !captchaContainerRef.current) return;
+      if (!window.TAC) {
+        throw new Error("TAC SDK did not register on window");
+      }
+
       // 清理之前的验证码实例
       destroyTacInstance();
 
@@ -262,6 +271,7 @@ export default function IndexPage() {
 
     } catch (error) {
       console.error('初始化验证码失败:', error);
+      if (!mountedRef.current) return;
       toast.error('验证码初始化失败，请刷新页面重试');
       setShowCaptcha(false);
       releaseSubmitLock();
