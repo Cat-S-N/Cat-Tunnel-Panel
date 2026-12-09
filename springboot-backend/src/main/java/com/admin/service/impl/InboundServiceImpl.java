@@ -972,6 +972,15 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
 
     @Override
     public String buildClashSubscription(String token) {
+        return buildClashSubscription(token, false);
+    }
+
+    @Override
+    public String buildFlClashPreset(String token) {
+        return buildClashSubscription(token, true);
+    }
+
+    private String buildClashSubscription(String token, boolean googleChatGptPreset) {
         if (token == null || token.isEmpty()) {
             return "";
         }
@@ -1049,7 +1058,9 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             // 至少订阅能导进去,车友看到的是「没有节点」而不是「订阅损坏」。
             return emptyClashYaml();
         }
-        return ClashUtil.buildConfig(proxies);
+        return googleChatGptPreset
+                ? ClashUtil.buildGoogleChatGptConfig(proxies)
+                : ClashUtil.buildConfig(proxies);
     }
 
     /** Clash 一条入站:正常那条;双栈都出时紧跟一条 server=裸 IPv6、名字带「 v6」的(分组由 buildConfig 按 proxies 全量生成) */

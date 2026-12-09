@@ -56,6 +56,9 @@ public interface InboundService extends IService<Inbound> {
     /** Clash / Mihomo 订阅(YAML)。和 buildSubscription 同源,只是格式不同 */
     String buildClashSubscription(String token);
 
+    /** Clash / Mihomo 预设：仅 Google 与 ChatGPT 相关域名走节点，其余直连。 */
+    String buildFlClashPreset(String token);
+
     /** 给协议改显示名(写 Inbound.remark);订阅链接按需生成,改完车友刷新订阅即见新名 */
     R renameInbound(Long id, String remark);
 

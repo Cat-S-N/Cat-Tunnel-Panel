@@ -75,6 +75,7 @@ export default function MySubPage() {
   // Clash / Mihomo 是另一套格式(YAML),和上面那条 base64 链接列表不通用。
   // 用 Clash Verge、ClashMeta 的人贴上面那条会得到一个空订阅。
   const clashUrl = (token: string) => `${subBase}/api/v1/open_api/clash?token=${token}`;
+  const flClashPresetUrl = (token: string) => `${subBase}/api/v1/open_api/clash/google-chatgpt?token=${token}`;
 
   const load = async (showFullSpinner = false) => {
     if (showFullSpinner) {
@@ -291,6 +292,21 @@ export default function MySubPage() {
               >
                 {copiedKey === "all-clash" ? "✓ 已复制 Clash 版" : "Clash / Mihomo 版"}
               </Button>
+              <Button
+                size="sm"
+                color={copiedKey === "all-google-chatgpt" ? "success" : "default"}
+                variant="flat"
+                isDisabled={copyingKey === "all-google-chatgpt"}
+                onPress={() =>
+                  copyWithFeedback(
+                    "all-google-chatgpt",
+                    flClashPresetUrl(allSubToken),
+                    "已复制 Google / ChatGPT 分流预设",
+                  )
+                }
+              >
+                {copiedKey === "all-google-chatgpt" ? "✓ 已复制分流预设" : "FlClash：Google / ChatGPT 走节点"}
+              </Button>
             </div>
             {quantumultXEnabled && <QuanxSubscription base={subBase} token={allSubToken} />}
             <div className="text-xs text-default-400">
@@ -301,6 +317,9 @@ export default function MySubPage() {
               用 <span className="text-default-500">v2rayN / 小火箭 / v2rayNG</span> 复制上面那条;
               用 <span className="text-default-500">Clash Verge / ClashMeta / Mihomo</span> 复制「Clash / Mihomo 版」——
               两种格式不通用,贴错了客户端里会是空的。
+            </div>
+            <div className="text-xs text-default-400">
+              FlClash 预设仅将 Google（不含 YouTube 视频 CDN）与 ChatGPT / OpenAI 域名交给「节点选择」，其余流量直连；Google 登录、搜索及 API 等关联服务可能随域名规则走节点。
             </div>
           </CardBody>
         </Card>

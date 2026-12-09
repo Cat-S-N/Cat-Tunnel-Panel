@@ -119,6 +119,13 @@ class InboundServiceImplTest {
         RequestContextHolder.resetRequestAttributes();
     }
 
+    @Test
+    void flClashPresetKeepsEmptyTokenSafeAndUsesPresetOnlyForExplicitEntryPoint() {
+        assertEquals("", inboundService.buildFlClashPreset(""));
+        assertEquals("", inboundService.buildClashSubscription(""));
+        assertTrue(inboundService.buildFlClashPreset(null).isEmpty());
+    }
+
     private Node sampleNode(Long id) {
         Node n = new Node();
         n.setId(id);

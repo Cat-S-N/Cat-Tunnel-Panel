@@ -183,6 +183,10 @@ public class ClashUtil {
      * 对不懂配置的人等于没用。
      */
     public static String buildConfig(List<Map<String, Object>> proxies) {
+        return buildConfig(proxies, null);
+    }
+
+    private static String buildConfig(List<Map<String, Object>> proxies, List<String> overrideRules) {
         List<String> names = new ArrayList<>();
         for (Map<String, Object> p : proxies) {
             names.add(String.valueOf(p.get("name")));
@@ -236,7 +240,7 @@ public class ClashUtil {
 
         // 规则从上往下匹配,第一条命中就停。GEOIP,CN 必须排在 MATCH 前面,
         // 否则所有流量都会被最后那条兜底规则吃掉。
-        root.put("rules", new ArrayList<>(Arrays.asList(
+        List<String> defaultRules = new ArrayList<>(Arrays.asList(
                 "DOMAIN-SUFFIX,local,DIRECT",
                 "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
                 "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
@@ -244,7 +248,8 @@ public class ClashUtil {
                 "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
                 "GEOIP,CN,DIRECT",
                 "MATCH,🐟 漏网之鱼"
-        )));
+        ));
+        root.put("rules", overrideRules == null ? defaultRules : overrideRules);
 
         DumperOptions opts = new DumperOptions();
         // 块状风格:一行一个字段。默认的流式风格会把整个 proxies 挤成一行 JSON 样子,
@@ -268,6 +273,20 @@ public class ClashUtil {
             }
         };
         return new Yaml(representer, opts).dump(root);
+    }
+
+    /** FlClash / Mihomo 分流预设：Google 与 ChatGPT 必要域名走手动节点组，其余直连。 */
+    public static String buildGoogleChatGptConfig(List<Map<String, Object>> proxies) {
+        List<String> rules = new ArrayList<>();
+        for (String domain : Arrays.asList(
+                "google.com", "googleapis.com", "gstatic.com", "googleusercontent.com",
+                "googleapis.cn", "gstatic.cn",
+                "openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com"
+        )) {
+            rules.add("DOMAIN-SUFFIX," + domain + ",🚀 节点选择");
+        }
+        rules.add("MATCH,DIRECT");
+        return buildConfig(proxies, rules);
     }
 
     private static final Pattern YAML_AMBIGUOUS_NUMERIC = Pattern.compile(

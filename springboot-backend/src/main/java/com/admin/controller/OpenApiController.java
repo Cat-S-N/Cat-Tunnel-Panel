@@ -65,6 +65,16 @@ public class OpenApiController extends BaseController {
         return inboundService.buildClashSubscription(token);
     }
 
+    /** 仅 Google 与 ChatGPT 相关域名走节点的 FlClash / Mihomo 预设。 */
+    @GetMapping(value = "/clash/google-chatgpt", produces = "text/yaml; charset=utf-8")
+    public String flClashPreset(@RequestParam("token") String token,
+                                javax.servlet.http.HttpServletRequest request) {
+        if (subAccessStore != null) {
+            subAccessStore.record(token, "clash", request);
+        }
+        return inboundService.buildFlClashPreset(token);
+    }
+
     @LogAnnotation
     @GetMapping("/sub_store")
     public Object create(
