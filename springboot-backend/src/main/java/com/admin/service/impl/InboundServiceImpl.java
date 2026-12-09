@@ -34,7 +34,6 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.HashMap;
@@ -80,6 +79,49 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
     /** 车友节点名(只进该车友订阅);表没建成时 load 返回空,订阅照旧 */
     @Autowired
     private com.admin.common.task.UserNodeNameStore nodeNameStore;
+    @Autowired(required = false)
+    private com.admin.common.task.AccountPauseStore accountPauseStore;
+
+    /** 记录因离线/超时导致 sing-box 配置下发未达成的节点 ID，待重连或巡检时自动补推 */
+    private static final java.util.Set<Long> DIRTY_SINGBOX_NODES = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** 批量清空节点协议时抑制逐条推送，统一在批次末尾重推一次，防止触发 systemd 启动限流 */
+    private static final ThreadLocal<Boolean> DEFER_SINGBOX_PUSH = new ThreadLocal<>();
+
+    @javax.annotation.PostConstruct
+    public void registerReconnectCompensation() {
+        com.admin.common.utils.WebSocketServer.registerNodeConnectedHook(this::reconcileDirtyNodeOnReconnect);
+    }
+
+    void reconcileDirtyNodeOnReconnect(Long nodeId) {
+        if (nodeId != null && DIRTY_SINGBOX_NODES.contains(nodeId)
+                && com.admin.common.utils.WebSocketServer.isNodeOnline(nodeId)) {
+            R res = pushNodeSingbox(nodeId);
+            if (res.getCode() == 0) {
+                log.debug("节点 " + nodeId + " 重连后已自动补推离线期间变更的 sing-box 配置");
+            }
+        }
+    }
+
+    @Override
+    public int reconcileDirtySingboxNodes() {
+        int count = 0;
+        for (Long nid : new java.util.ArrayList<>(DIRTY_SINGBOX_NODES)) {
+            if (nid != null && com.admin.common.utils.WebSocketServer.isNodeOnline(nid)) {
+                if (pushNodeSingbox(nid).getCode() == 0) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    public static boolean isSingboxDirty(Long nodeId) {
+        return nodeId != null && DIRTY_SINGBOX_NODES.contains(nodeId);
+    }
+
+    public static void clearDirtySingboxNodesForTest() {
+        DIRTY_SINGBOX_NODES.clear();
+    }
 
     /**
      * 把某台机器的 sing-box 配置重推一遍。
@@ -123,11 +165,28 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         String protocol = (dto.getProtocol() == null || dto.getProtocol().isEmpty())
                 ? "shadowsocks" : dto.getProtocol().toLowerCase();
 
+        java.util.Set<Integer> nodeUsedPorts = collectNodeUsedPorts(node.getId());
+        Integer targetListenPort;
+        if (dto.getListenPort() != null) {
+            if (dto.getListenPort() < 1 || dto.getListenPort() > 65535) {
+                return R.err("监听端口必须在 1-65535 范围内");
+            }
+            if (nodeUsedPorts.contains(dto.getListenPort())) {
+                return R.err("监听端口 " + dto.getListenPort() + " 已被当前节点其他协议或转发占用");
+            }
+            targetListenPort = dto.getListenPort();
+        } else {
+            targetListenPort = allocateListenPort(node.getId(), nodeUsedPorts);
+            if (targetListenPort == null) {
+                return R.err("当前节点无可用监听端口(40000-65535 已耗尽)");
+            }
+        }
+
         // 通用字段(sing-box 一律 listen 127.0.0.1,公网口交给 gost 限速)
         Inbound in = new Inbound();
         in.setNodeId(node.getId());
         in.setProtocol(protocol);
-        in.setListenPort(dto.getListenPort() != null ? dto.getListenPort() : allocateListenPort(node.getId()));
+        in.setListenPort(targetListenPort);
         in.setTag("in-" + node.getId() + "-" + in.getListenPort());
         in.setRemark(dto.getRemark());
         in.setLandingId(dto.getLandingId()); // 空=直连,有=中转(经该落地出网)
@@ -152,15 +211,16 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
                 JSONObject tcfg = new JSONObject();
                 tcfg.put("net", "ws");
                 // 路径留空就随机生成:固定成 / 的 ws 节点是被主动探测扫出来的头号特征
-                String path = dto.getWsPath();
-                if (path == null || path.trim().isEmpty()) {
+                String path = sanitizeWsPath(dto.getWsPath());
+                if (path == null || path.isEmpty()) {
                     path = "/" + UUID.randomUUID().toString().substring(0, 8);
                 } else if (!path.startsWith("/")) {
                     path = "/" + path;
                 }
-                tcfg.put("path", path.trim());
-                if (dto.getWsHost() != null && !dto.getWsHost().trim().isEmpty()) {
-                    tcfg.put("host", dto.getWsHost().trim());
+                tcfg.put("path", path);
+                String wsHost = sanitizeWsHost(dto.getWsHost());
+                if (wsHost != null && !wsHost.isEmpty()) {
+                    tcfg.put("host", wsHost);
                 }
                 in.setConfigJson(tcfg.toJSONString());
             }
@@ -320,12 +380,28 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             qw.isNull("landing_id");
         }
         List<Inbound> inbounds = this.list(qw);
+        if (inbounds == null || inbounds.isEmpty()) {
+            return R.ok();
+        }
         List<String> failed = new java.util.ArrayList<>();
-        for (Inbound in : inbounds) {
-            R r = deleteInbound(in.getId());
-            if (r.getCode() != 0) {
-                failed.add("协议[" + in.getId() + "]" + r.getMsg());
+        boolean needFinalPush = inbounds.size() > 1;
+        if (needFinalPush) {
+            DEFER_SINGBOX_PUSH.set(Boolean.TRUE);
+        }
+        try {
+            for (Inbound in : inbounds) {
+                R r = deleteInbound(in.getId());
+                if (r.getCode() != 0) {
+                    failed.add("协议[" + in.getId() + "]" + r.getMsg());
+                }
             }
+        } finally {
+            if (needFinalPush) {
+                DEFER_SINGBOX_PUSH.remove();
+            }
+        }
+        if (needFinalPush) {
+            pushNodeSingbox(nodeId);
         }
         if (!failed.isEmpty()) {
             return R.err(String.join("\n", failed));
@@ -477,6 +553,13 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             existed = null;
         }
         if (existed != null) {
+            // 若前次分配时因节点瞬断未能把 UUID 推入 sing-box，重试分配时若节点在线则自动补推
+            if (com.admin.common.utils.WebSocketServer.isNodeOnline(node.getId())) {
+                R syncRes = pushNodeSingbox(node.getId());
+                if (syncRes.getCode() != 0 && !isNodeUnreachable(syncRes.getMsg())) {
+                    return syncRes;
+                }
+            }
             Forward f = existed.getGostForwardId() != null ? forwardMapper.selectById(existed.getGostForwardId()) : null;
             JSONObject result = new JSONObject();
             result.put("inboundUserId", existed.getId());
@@ -605,6 +688,8 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         // 一台机 6 个协议逐个分配,不共享的话每个协议都要把同一批被占端口重新踩一遍,
         // 而每踩一次就是一个最多 10 秒的节点往返 —— 分配卡死主要卡在这。
         java.util.Map<Long, java.util.Set<Integer>> busyPortsByNode = new java.util.HashMap<>();
+        long nowMs = System.currentTimeMillis();
+        boolean userAccountBlocked = com.admin.common.utils.AccountLimits.accountBlocked(user, nowMs);
         int assigned = 0, skipped = 0, updated = 0;
         String firstError = null;
         for (Inbound in : inbounds) {
@@ -624,6 +709,10 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             }
             if (existed != null) {
                 skipped++;
+                if (in.getNodeId() != null && DIRTY_SINGBOX_NODES.contains(in.getNodeId())
+                        && com.admin.common.utils.WebSocketServer.isNodeOnline(in.getNodeId())) {
+                    affectedNodes.add(in.getNodeId());
+                }
                 // 已分过这个协议 → 不能只是跳过。重新分配 = 续费 / 改配置,
                 // 得把新的限速和到期落到【已有的转发】上并重推 gost,否则改了等于没改。
                 if (existed.getGostForwardId() != null && (userLimiter != null || dto.getExpTime() != null)) {
@@ -639,17 +728,27 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
                         }
                         Forward f = forwardMapper.selectById(existed.getGostForwardId());
                         if (f != null) {
+                            boolean wasPaused = f.getStatus() != null && f.getStatus() == 0;
                             if (userLimiter != null) {
                                 f.setSpeedId(userLimiter);
                             }
                             if (dto.getExpTime() != null) {
                                 f.setExpTime(dto.getExpTime());
                             }
-                            f.setStatus(1); // 之前因超额/到期被停的,续费后恢复
+                            if (!userAccountBlocked) {
+                                f.setStatus(1); // 账号未被总闸拦截时,续费后恢复
+                            }
                             f.setUpdatedTime(System.currentTimeMillis());
                             forwardMapper.updateById(f);
                             try {
                                 forwardService.updateForwardA(f); // 重推 gost,让新限速立刻生效
+                                if (userAccountBlocked && wasPaused) {
+                                    // updateForwardA 会在 gost 侧拉起服务;若账号总闸仍挡着,需保持暂停并登记待恢复
+                                    forwardService.pauseForward(f.getId());
+                                    if (accountPauseStore != null) {
+                                        accountPauseStore.record(f, accountBlockReason(user, nowMs));
+                                    }
+                                }
                             } catch (Exception e) {
                                 if (firstError == null) firstError = "更新转发失败:" + e.getMessage();
                             }
@@ -687,9 +786,12 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             affectedNodes.add(node.getId());
             assigned++;
         }
-        // 每个受影响的节点只推一次配置(避免反复重启)
+        // 每个受影响的节点只推一次配置(避免反复重启)，并捕获推送失败原因以免静默漏下发
         for (Long nid : affectedNodes) {
-            pushNodeSingbox(nid);
+            R pushRes = pushNodeSingbox(nid);
+            if (pushRes.getCode() != 0 && firstError == null) {
+                firstError = pushRes.getMsg();
+            }
         }
         // 结果里带回这条线路的订阅 token(机器卡分配 = 单机单落地组)
         String resultToken = (dto.getNodeId() != null)
@@ -774,9 +876,11 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         List<InboundUser> ius = inboundUserMapper.selectList(
                 new QueryWrapper<InboundUser>().eq("user_id", u.getId()));
         List<String> links = new java.util.ArrayList<>();
-        java.util.Map<String, Boolean> lineStopped = new HashMap<>();
-        java.util.Map<Long, Node> nodeCache = new HashMap<>();
-        java.util.Map<Long, String> landingNames = new HashMap<>();
+        java.util.Map<Long, Inbound> inboundMap = preloadInboundsForUsers(ius);
+        java.util.Map<Long, Forward> forwardMap = preloadForwardsForUsers(ius);
+        java.util.Map<Long, Node> nodeCache = preloadNodesForInbounds(inboundMap.values());
+        java.util.Map<Long, String> landingNames = preloadLandingNamesForInbounds(inboundMap.values());
+        java.util.Map<String, InboundLine> userLinesMap = preloadUserLines(u.getId());
         java.util.Map<Integer, java.util.Optional<Tunnel>> tunnelCache = new HashMap<>();
         SubNames.UserNames names = nodeNameStore.load(u.getId());
 
@@ -784,35 +888,24 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             if (iu.getStatus() != null && iu.getStatus() == 0) {
                 continue;
             }
-            Inbound in = this.getById(iu.getInboundId());
+            Inbound in = inboundMap.get(iu.getInboundId());
             if (in == null || iu.getGostForwardId() == null) {
                 continue;
             }
             Long lid = in.getLandingId();
             String lineKey = in.getNodeId() + "|" + (lid == null ? 0L : lid);
-            Boolean stopped = lineStopped.get(lineKey);
-            if (stopped == null) {
-                InboundLine line = getLine(u.getId(), in.getNodeId(), lid);
-                stopped = (line != null && line.getStatus() != null && line.getStatus() == 0);
-                lineStopped.put(lineKey, stopped);
-            }
-            if (stopped) {
+            InboundLine line = userLinesMap.get(lineKey);
+            if (line != null && line.getStatus() != null && line.getStatus() == 0) {
                 continue;
             }
             Node node = nodeCache.get(in.getNodeId());
             if (node == null) {
-                node = nodeMapper.selectById(in.getNodeId());
-                if (node == null) {
-                    continue;
-                }
-                nodeCache.put(in.getNodeId(), node);
+                continue;
             }
-            Forward forward = forwardMapper.selectById(iu.getGostForwardId());
+            Forward forward = forwardMap.get(iu.getGostForwardId());
             if (forward == null) {
                 continue;
             }
-            // 不加方括号:名字最终要显示在手机客户端一行里,中转的还要再带一个
-            // 「→落地名」,方括号纯占位置。空格分隔已经够读了。(前缀规则在 SubNames.resolve)
             String ln = lid == null ? null : landingNameCached(lid, landingNames);
             SubNames.Name nm = SubNames.resolve(in.getProtocol(), in.getRemark(), node.getName(), ln,
                     lid != null, true, names.line(in.getNodeId(), lid), names.inbound(in.getId()));
@@ -900,8 +993,12 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         List<Runnable> pendingV6 = new java.util.ArrayList<>();
         java.util.Map<String, Boolean> lineStopped = new HashMap<>();
         java.util.Map<Long, Boolean> userBlocked = new HashMap<>();
-        java.util.Map<Long, Node> nodeCache = new HashMap<>();
-        java.util.Map<Long, String> landingNames = new HashMap<>();
+        java.util.Map<Long, Inbound> inboundMap = preloadInboundsForUsers(ius);
+        java.util.Map<Long, Forward> forwardMap = preloadForwardsForUsers(ius);
+        java.util.Map<Long, Node> nodeCache = preloadNodesForInbounds(inboundMap.values());
+        java.util.Map<Long, String> landingNames = aggUser != null
+                ? preloadLandingNamesForInbounds(inboundMap.values()) : new HashMap<>();
+        java.util.Map<String, InboundLine> aggLinesMap = aggUser != null ? preloadUserLines(aggUser.getId()) : null;
         java.util.Map<Long, SubNames.UserNames> namesByUser = new HashMap<>();
         java.util.Map<Integer, java.util.Optional<Tunnel>> tunnelCache = new HashMap<>();
 
@@ -912,7 +1009,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             if (aggUser == null && isUserBlockedIfPresent(iu.getUserId(), userBlocked, now)) {
                 continue;
             }
-            Inbound in = this.getById(iu.getInboundId());
+            Inbound in = inboundMap.get(iu.getInboundId());
             if (in == null || iu.getGostForwardId() == null) {
                 continue;
             }
@@ -920,7 +1017,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             String lineKey = in.getNodeId() + "|" + (lid == null ? 0L : lid);
             Boolean stopped = lineStopped.get(lineKey);
             if (stopped == null) {
-                InboundLine line = getLine(iu.getUserId(), in.getNodeId(), lid);
+                InboundLine line = aggLinesMap != null ? aggLinesMap.get(lineKey) : getLine(iu.getUserId(), in.getNodeId(), lid);
                 stopped = (line != null && line.getStatus() != null && line.getStatus() == 0);
                 lineStopped.put(lineKey, stopped);
             }
@@ -929,13 +1026,9 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             }
             Node node = nodeCache.get(in.getNodeId());
             if (node == null) {
-                node = nodeMapper.selectById(in.getNodeId());
-                if (node == null) {
-                    continue;
-                }
-                nodeCache.put(in.getNodeId(), node);
+                continue;
             }
-            Forward forward = forwardMapper.selectById(iu.getGostForwardId());
+            Forward forward = forwardMap.get(iu.getGostForwardId());
             if (forward == null) {
                 continue;
             }
@@ -1268,16 +1361,24 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
 
     @Override
     public boolean quantumultXAllowed(String token) {
-        if (token == null || !token.matches("[A-Za-z0-9_-]{16,128}")) {
+        String clean = token == null ? null : token.trim();
+        if (clean == null || !clean.matches("[A-Za-z0-9_-]{16,128}")) {
             return false;
         }
         User owner = userMapper.selectOne(
-                new QueryWrapper<User>().eq("all_sub_token", token).last("limit 1"));
+                new QueryWrapper<User>().eq("all_sub_token", clean).last("limit 1"));
         if (owner == null) {
             InboundLine line = inboundLineMapper.selectOne(
-                    new QueryWrapper<InboundLine>().eq("sub_token", token).last("limit 1"));
-            if (line != null) {
+                    new QueryWrapper<InboundLine>().eq("sub_token", clean).last("limit 1"));
+            if (line != null && line.getUserId() != null) {
                 owner = userMapper.selectById(line.getUserId());
+            }
+        }
+        if (owner == null) {
+            InboundUser iu = inboundUserMapper.selectOne(
+                    new QueryWrapper<InboundUser>().eq("sub_token", clean).last("limit 1"));
+            if (iu != null && iu.getUserId() != null) {
+                owner = userMapper.selectById(iu.getUserId());
             }
         }
         return owner != null
@@ -1300,10 +1401,12 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         List<InboundUser> ius = inboundUserMapper.selectList(
                 new QueryWrapper<InboundUser>().eq("sub_token", token));
         List<String> links = new java.util.ArrayList<>();
-        // 线路停用状态查一次缓存起来:一条订阅里六个协议同属一条线路,
-        // 挨个去查线路表纯属浪费。
+        // 批量预加载入站、转发与节点，避免单条订阅内按协议重复查库
         java.util.Map<String, Boolean> lineStopped = new HashMap<>();
         java.util.Map<Long, Boolean> userBlocked = new HashMap<>();
+        java.util.Map<Long, Inbound> inboundMap = preloadInboundsForUsers(ius);
+        java.util.Map<Long, Forward> forwardMap = preloadForwardsForUsers(ius);
+        java.util.Map<Long, Node> nodeCache = preloadNodesForInbounds(inboundMap.values());
         java.util.Map<Long, SubNames.UserNames> namesByUser = new HashMap<>();
         java.util.Map<Integer, java.util.Optional<Tunnel>> tunnelCache = new HashMap<>();
         for (InboundUser iu : ius) {
@@ -1313,13 +1416,10 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             if (isUserBlockedIfPresent(iu.getUserId(), userBlocked, now)) {
                 continue;
             }
-            Inbound in = this.getById(iu.getInboundId());
+            Inbound in = inboundMap.get(iu.getInboundId());
             if (in == null || iu.getGostForwardId() == null) {
                 continue;
             }
-            // 线路被停用时这条订阅也要空掉。聚合订阅早就这么做了,单条这边一直没查 ——
-            // 结果车主停用之后,对方更新订阅照样看得到节点,只是连不上(转发已暂停),
-            // 反而像是节点坏了。
             Long lid = in.getLandingId();
             String lineKey = in.getNodeId() + "|" + (lid == null ? 0L : lid);
             Boolean stopped = lineStopped.get(lineKey);
@@ -1331,8 +1431,8 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             if (stopped) {
                 continue;
             }
-            Node node = nodeMapper.selectById(in.getNodeId());
-            Forward forward = forwardMapper.selectById(iu.getGostForwardId());
+            Node node = nodeCache.get(in.getNodeId());
+            Forward forward = forwardMap.get(iu.getGostForwardId());
             if (node == null || forward == null) {
                 continue;
             }
@@ -1380,13 +1480,17 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         List<InboundUser> ius = inboundUserMapper.selectList(new QueryWrapper<InboundUser>().eq("user_id", userId));
         // 按【线路】= 机器 × 落地组 分组:同一台机器的直连、每个落地各算一条订阅
         java.util.Map<String, java.util.List<InboundUser>> byLine = new java.util.LinkedHashMap<>();
-        java.util.Map<Long, Inbound> inboundCache = new java.util.HashMap<>();
+        java.util.Map<Long, Inbound> inboundCache = preloadInboundsForUsers(ius);
+        java.util.Map<Long, Forward> forwardCache = preloadForwardsForUsers(ius);
+        java.util.Map<Long, Node> nodeMap = preloadNodesForInbounds(inboundCache.values());
+        java.util.Map<Long, com.admin.entity.Landing> landingMap = preloadLandingsForInbounds(inboundCache.values());
+        java.util.Map<String, InboundLine> userLinesMap = preloadUserLines(userId);
         java.util.Map<String, long[]> lineKey = new java.util.HashMap<>(); // key -> [nodeId, landingId(0=直连)]
         for (InboundUser iu : ius) {
             if (iu.getStatus() != null && iu.getStatus() == 0) {
                 continue;
             }
-            Inbound in = inboundCache.computeIfAbsent(iu.getInboundId(), this::getById);
+            Inbound in = inboundCache.get(iu.getInboundId());
             if (in == null) {
                 continue;
             }
@@ -1400,20 +1504,20 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             long[] k = lineKey.get(e.getKey());
             Long nodeId = k[0];
             Long landingId = (k[1] == 0L) ? null : k[1];
-            Node node = nodeMapper.selectById(nodeId);
+            Node node = nodeMap.get(nodeId);
             String token = null;
             int count = 0;
             long lineFlow = 0L; // 这条线路已用流量 = 该线路各协议对应转发的上下行之和
             com.alibaba.fastjson.JSONArray lineProtocols = new com.alibaba.fastjson.JSONArray();
             String landingName = null;
             if (landingId != null) {
-                com.admin.entity.Landing l = landingMapper.selectById(landingId);
+                com.admin.entity.Landing l = landingMap.get(landingId);
                 if (l != null) {
                     landingName = l.getName();
                 }
             }
             String alias = names.line(nodeId, landingId);
-            InboundLine lineRec = getLine(userId, nodeId, landingId);
+            InboundLine lineRec = userLinesMap.get(e.getKey());
             Integer lineStatus = lineRec != null ? lineRec.getStatus() : 1;
             for (InboundUser iu : e.getValue()) {
                 count++;
@@ -1422,7 +1526,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
                 }
                 Forward f = null;
                 if (iu.getGostForwardId() != null) {
-                    f = forwardMapper.selectById(iu.getGostForwardId());
+                    f = forwardCache.get(iu.getGostForwardId());
                     if (f != null) {
                         lineFlow += (f.getInFlow() == null ? 0L : f.getInFlow())
                                 + (f.getOutFlow() == null ? 0L : f.getOutFlow());
@@ -1673,7 +1777,6 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
      * 判据和 CheckExpiryAsync 逐字一致,免得两边对同一条线路给出相反结论。
      */
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public R updateLine(Long userId, Long nodeId, Long landingId, Long flowGb, Long expTime, Integer speedId) {
         if (userId == null || nodeId == null) {
             return R.err("参数不全");
@@ -1754,7 +1857,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
                 used += (f.getInFlow() == null ? 0L : f.getInFlow())
                         + (f.getOutFlow() == null ? 0L : f.getOutFlow());
             }
-            depleted = used >= line.getFlow() * (1024L * 1024L * 1024L);
+            depleted = com.admin.common.utils.AccountLimits.lineDepleted(line.getFlow(), used);
         }
         boolean shouldRun = !expired && !depleted;
 
@@ -1762,20 +1865,30 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         line.setUpdatedTime(now);
         inboundLineMapper.updateById(line);
 
-        // 转发跟着线路走。注意顺序:上面已经把新的 exp_time 写进转发了,
-        // 否则 resumeForward 会拿旧的到期把恢复挡掉。
+        // 检查账号级总闸：若账号已停用/到期/总流量超额，不能越过账号总闸直接拉起 gost，
+        // 而是保持暂停并记入 accountPauseStore，待管理员后续恢复账号本身时自动一并拉起。
+        User lineOwner = userMapper != null ? userMapper.selectById(userId) : null;
+        boolean accountBlocked = lineOwner != null && com.admin.common.utils.AccountLimits.accountBlocked(lineOwner, now);
+
         int touchedFwd = 0;
         for (Forward f : forwards) {
             boolean running = f.getStatus() != null && f.getStatus() != 0;
-            if (shouldRun && !running) {
-                forwardService.resumeForward(f.getId());
-                touchedFwd++;
-            } else if (!shouldRun && running) {
-                forwardService.pauseForward(f.getId());
-                touchedFwd++;
-            } else if (!shouldRun && pushed.contains(f.getId())) {
-                // 库里本来就停着,但上面重推把节点上的服务拉起来了 —— 再停一次,不计入 touchedFwd
-                forwardService.pauseForward(f.getId());
+            if (shouldRun && !accountBlocked) {
+                if (!running) {
+                    forwardService.resumeForward(f.getId());
+                    touchedFwd++;
+                }
+            } else {
+                if (running) {
+                    forwardService.pauseForward(f.getId());
+                    touchedFwd++;
+                } else if (pushed.contains(f.getId())) {
+                    // 库里本来就停着,但上面重推把节点上的服务拉起来了 —— 再停一次,不计入 touchedFwd
+                    forwardService.pauseForward(f.getId());
+                }
+                if (shouldRun && accountBlocked && accountPauseStore != null) {
+                    accountPauseStore.record(f, accountBlockReason(lineOwner, now));
+                }
             }
         }
 
@@ -1783,14 +1896,13 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         data.put("status", line.getStatus());
         data.put("flow", line.getFlow());
         data.put("expTime", line.getExpTime());
-        // 前端拿这个决定提示词:续费之后是"已恢复"还是"改好了但仍是停用(还没到解封条件)"
-        data.put("resumed", shouldRun && touchedFwd > 0);
-        data.put("reason", shouldRun ? "" : (expired ? "已到期" : "流量已跑满"));
+        data.put("resumed", shouldRun && !accountBlocked && touchedFwd > 0);
+        data.put("reason", !shouldRun ? (expired ? "已到期" : "流量已跑满")
+                : (accountBlocked ? "账号整体受限，待账号恢复后自动拉起" : ""));
         return R.ok(data);
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public R setLineStatus(Long userId, Long nodeId, Long landingId, Integer status) {
         if (userId == null || nodeId == null || status == null) {
             return R.err("参数不全");
@@ -1799,18 +1911,45 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         if (line == null) {
             return R.err("线路不存在");
         }
+        List<InboundUser> ius = lineInboundUsers(userId, nodeId, landingId);
+        long now = System.currentTimeMillis();
+        // 启用线路前先校验线路自身是否已到期或流量耗尽，防止仅改线路开关而底层转发拒绝恢复导致状态不一致
+        if (status != 0) {
+            if (line.getExpTime() != null && line.getExpTime() > 0 && line.getExpTime() <= now) {
+                return R.err("该线路已到期，请先续期后再启用");
+            }
+            if (line.getFlow() != null && line.getFlow() > 0) {
+                java.util.Map<Long, Forward> fwdMap = preloadForwardsForUsers(ius);
+                long used = 0L;
+                for (Forward f : fwdMap.values()) {
+                    used += (f.getInFlow() == null ? 0L : f.getInFlow())
+                            + (f.getOutFlow() == null ? 0L : f.getOutFlow());
+                }
+                if (com.admin.common.utils.AccountLimits.lineDepleted(line.getFlow(), used)) {
+                    return R.err("该线路流量已跑满，请先加流量后再启用");
+                }
+            }
+        }
         line.setStatus(status);
+        line.setUpdatedTime(now);
         inboundLineMapper.updateById(line);
 
-        // 转发跟着一起停/起:光改线路标记的话订阅里是没了,但对方手上已经导入的
-        // 旧链接还能连 —— 端口还开着,gost 照转不误。
-        for (InboundUser iu : lineInboundUsers(userId, nodeId, landingId)) {
+        User lineOwner = userMapper != null ? userMapper.selectById(userId) : null;
+        boolean accountBlocked = status != 0 && lineOwner != null
+                && com.admin.common.utils.AccountLimits.accountBlocked(lineOwner, now);
+
+        for (InboundUser iu : ius) {
             if (iu.getGostForwardId() == null) {
                 continue;
             }
             try {
-                if (status != null && status == 0) {
+                if (status == 0) {
                     forwardService.pauseForward(iu.getGostForwardId());
+                } else if (accountBlocked) {
+                    Forward f = forwardService != null ? forwardService.getById(iu.getGostForwardId()) : null;
+                    if (f != null && (f.getStatus() == null || f.getStatus() == 0) && accountPauseStore != null) {
+                        accountPauseStore.record(f, accountBlockReason(lineOwner, now));
+                    }
                 } else {
                     forwardService.resumeForward(iu.getGostForwardId());
                 }
@@ -1828,7 +1967,6 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
      * UUID 和端口都会是新的。
      */
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public R deleteLine(Long userId, Long nodeId, Long landingId) {
         if (userId == null || nodeId == null) {
             return R.err("参数不全");
@@ -1903,20 +2041,22 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             return R.err("用户不存在");
         }
         SubNames.UserNames names = nodeNameStore.load(userId);
+        List<InboundUser> userIus = inboundUserMapper.selectList(new QueryWrapper<InboundUser>().eq("user_id", userId));
+        java.util.Map<Long, Inbound> inboundMap = preloadInboundsForUsers(userIus);
+        java.util.Map<Long, Node> nodeCache = preloadNodesForInbounds(inboundMap.values());
+        java.util.Map<Long, String> landingNames = preloadLandingNamesForInbounds(inboundMap.values());
         java.util.Map<String, JSONObject> lineMap = new java.util.LinkedHashMap<>();
-        java.util.Map<Long, Node> nodeCache = new HashMap<>();
-        java.util.Map<Long, String> landingNames = new HashMap<>();
-        for (InboundUser iu : inboundUserMapper.selectList(new QueryWrapper<InboundUser>().eq("user_id", userId))) {
+        for (InboundUser iu : userIus) {
             if (iu.getStatus() != null && iu.getStatus() == 0) {
                 continue;
             }
-            Inbound in = this.getById(iu.getInboundId());
+            Inbound in = inboundMap.get(iu.getInboundId());
             if (in == null) {
                 continue;
             }
             Long lid = in.getLandingId();
             String key = SubNames.lineKey(in.getNodeId(), lid);
-            Node node = nodeCache.computeIfAbsent(in.getNodeId(), nodeMapper::selectById);
+            Node node = nodeCache.get(in.getNodeId());
             String nodeName = node != null ? node.getName() : ("机器#" + in.getNodeId());
             String ln = lid == null ? null : landingNameCached(lid, landingNames);
             String alias = names.line(in.getNodeId(), lid);
@@ -2091,9 +2231,10 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
     private List<InboundUser> lineInboundUsers(Long userId, Long nodeId, Long landingId) {
         List<InboundUser> all = inboundUserMapper.selectList(
                 new QueryWrapper<InboundUser>().eq("user_id", userId));
+        java.util.Map<Long, Inbound> inboundMap = preloadInboundsForUsers(all);
         List<InboundUser> hit = new java.util.ArrayList<>();
         for (InboundUser iu : all) {
-            Inbound in = this.getById(iu.getInboundId());
+            Inbound in = inboundMap.get(iu.getInboundId());
             if (in == null || !nodeId.equals(in.getNodeId())) {
                 continue;
             }
@@ -2110,45 +2251,152 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
 
     /** 汇总该节点所有入站 + 各入站用户,推 sing-box 配置到节点 */
     private R pushNodeSingbox(Long nodeId) {
+        if (Boolean.TRUE.equals(DEFER_SINGBOX_PUSH.get())) {
+            return R.ok();
+        }
         List<Inbound> inbounds = this.list(new QueryWrapper<Inbound>().eq("node_id", nodeId));
         Map<Long, List<InboundUser>> usersByInbound = new HashMap<>();
         Map<Long, String> landingOutbounds = new HashMap<>();
-        for (Inbound in : inbounds) {
-            usersByInbound.put(in.getId(),
-                    inboundUserMapper.selectList(new QueryWrapper<InboundUser>().eq("inbound_id", in.getId())));
-            // 中转:收集该入站用到的落地出站(去重,一条落地查一次)
-            Long lid = in.getLandingId();
-            if (lid != null && !landingOutbounds.containsKey(lid)) {
-                com.admin.entity.Landing landing = landingMapper.selectById(lid);
-                if (landing != null && landing.getOutboundJson() != null) {
-                    landingOutbounds.put(lid, landing.getOutboundJson());
+        if (inbounds != null && !inbounds.isEmpty()) {
+            java.util.List<Long> inboundIds = new java.util.ArrayList<>();
+            java.util.Set<Long> landingIds = new java.util.LinkedHashSet<>();
+            for (Inbound in : inbounds) {
+                if (in == null || in.getId() == null) {
+                    continue;
+                }
+                inboundIds.add(in.getId());
+                usersByInbound.put(in.getId(), new java.util.ArrayList<>());
+                if (in.getLandingId() != null) {
+                    landingIds.add(in.getLandingId());
+                }
+            }
+            if (!inboundIds.isEmpty()) {
+                List<InboundUser> allUsers = inboundUserMapper.selectList(
+                        new QueryWrapper<InboundUser>().in("inbound_id", inboundIds));
+                if (allUsers != null) {
+                    for (InboundUser iu : allUsers) {
+                        if (iu != null && iu.getInboundId() != null) {
+                            usersByInbound.computeIfAbsent(iu.getInboundId(), k -> new java.util.ArrayList<>()).add(iu);
+                        }
+                    }
+                }
+            }
+            if (!landingIds.isEmpty()) {
+                List<com.admin.entity.Landing> landings = landingIds.size() == 1
+                        ? java.util.Collections.singletonList(landingMapper.selectById(landingIds.iterator().next()))
+                        : landingMapper.selectBatchIds(landingIds);
+                if (landings != null) {
+                    for (com.admin.entity.Landing landing : landings) {
+                        if (landing != null && landing.getId() != null && landing.getOutboundJson() != null) {
+                            landingOutbounds.put(landing.getId(), landing.getOutboundJson());
+                        }
+                    }
                 }
             }
         }
         GostDto r = SingboxUtil.SetSingboxConfig(nodeId, inbounds, usersByInbound, landingOutbounds, null);
         if (r == null || !"OK".equals(r.getMsg())) {
+            if (nodeId != null) {
+                DIRTY_SINGBOX_NODES.add(nodeId);
+            }
             return R.err("下发 sing-box 配置失败:" + (r != null && r.getMsg() != null ? r.getMsg() : "节点无响应/超时"));
+        }
+        if (nodeId != null) {
+            DIRTY_SINGBOX_NODES.remove(nodeId);
         }
         return R.ok();
     }
 
-    /** 给 hybrid 转发分配高段公网口(20000-39999),避开被占的低端口 + sing-box 段(40000+) */
-    private Integer allocateHybridPort(Long nodeId) {
+    /** 收集该节点上已被 Inbound(listenPort) 与 Forward(inPort / outPort) 占用的全部端口 */
+    private java.util.Set<Integer> collectNodeUsedPorts(Long nodeId) {
         java.util.Set<Integer> used = new java.util.HashSet<>();
-        List<Tunnel> tunnels = tunnelMapper.selectList(new QueryWrapper<Tunnel>().eq("in_node_id", nodeId));
-        if (tunnels != null && !tunnels.isEmpty()) {
-            java.util.List<Long> tids = new java.util.ArrayList<>();
-            for (Tunnel t : tunnels) {
-                tids.add(t.getId());
-            }
-            List<Forward> fs = forwardMapper.selectList(new QueryWrapper<Forward>().in("tunnel_id", tids));
-            for (Forward f : fs) {
-                if (f.getInPort() != null) {
-                    used.add(f.getInPort());
+        if (nodeId == null) {
+            return used;
+        }
+        List<Inbound> inbounds = this.list(new QueryWrapper<Inbound>().eq("node_id", nodeId));
+        if (inbounds != null) {
+            for (Inbound in : inbounds) {
+                if (in != null && in.getListenPort() != null) {
+                    used.add(in.getListenPort());
                 }
             }
         }
-        for (int p = 20000; p <= 39999; p++) {
+        if (tunnelMapper != null && forwardMapper != null) {
+            List<Tunnel> inTunnels = tunnelMapper.selectList(new QueryWrapper<Tunnel>().eq("in_node_id", nodeId));
+            if (inTunnels != null && !inTunnels.isEmpty()) {
+                java.util.List<Long> tids = new java.util.ArrayList<>();
+                for (Tunnel t : inTunnels) {
+                    if (t != null && t.getId() != null) {
+                        tids.add(t.getId());
+                    }
+                }
+                if (!tids.isEmpty()) {
+                    List<Forward> fs = forwardMapper.selectList(new QueryWrapper<Forward>().in("tunnel_id", tids));
+                    if (fs != null) {
+                        for (Forward f : fs) {
+                            if (f != null && f.getInPort() != null) {
+                                used.add(f.getInPort());
+                            }
+                        }
+                    }
+                }
+            }
+            List<Tunnel> outTunnels = tunnelMapper.selectList(new QueryWrapper<Tunnel>().eq("out_node_id", nodeId));
+            if (outTunnels != null && !outTunnels.isEmpty()) {
+                java.util.List<Long> tids = new java.util.ArrayList<>();
+                for (Tunnel t : outTunnels) {
+                    if (t != null && t.getId() != null) {
+                        tids.add(t.getId());
+                    }
+                }
+                if (!tids.isEmpty()) {
+                    List<Forward> fs = forwardMapper.selectList(new QueryWrapper<Forward>().in("tunnel_id", tids));
+                    if (fs != null) {
+                        for (Forward f : fs) {
+                            if (f != null && f.getOutPort() != null) {
+                                used.add(f.getOutPort());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return used;
+    }
+
+    /**
+     * 计算当前节点的 hybrid 公网端口区间：[preferredMin, preferredMax, fallbackMin, fallbackMax]。
+     * 优先与 20000-39999 求交集；若节点自身配置了不相交的 [portSta, portEnd]（如 10000-19999 或 50000-60000），
+     * 自动回落到节点允许区间，避免连试 25 次全因「不在允许范围」失败。
+     */
+    private int[] resolveHybridPortBounds(Long nodeId) {
+        Node node = nodeMapper != null ? nodeMapper.selectById(nodeId) : null;
+        if (node != null && node.getPortSta() != null && node.getPortEnd() != null
+                && node.getPortSta() >= 1 && node.getPortEnd() <= 65535
+                && node.getPortEnd() >= node.getPortSta()) {
+            int interMin = Math.max(20000, node.getPortSta());
+            int interMax = Math.min(39999, node.getPortEnd());
+            if (interMin <= interMax) {
+                return new int[]{interMin, interMax, node.getPortSta(), node.getPortEnd()};
+            }
+            return new int[]{node.getPortSta(), node.getPortEnd(), node.getPortSta(), node.getPortEnd()};
+        }
+        return new int[]{20000, 39999, 20000, 39999};
+    }
+
+    /** 给 hybrid 转发分配公网口，优先走 [20000-39999] 与节点端口范围的交集，耗尽或不相交时回落节点允许范围 */
+    private Integer allocateHybridPort(Long nodeId, java.util.Set<Integer> knownBusy) {
+        java.util.Set<Integer> used = collectNodeUsedPorts(nodeId);
+        if (knownBusy != null && !knownBusy.isEmpty()) {
+            used.addAll(knownBusy);
+        }
+        int[] bounds = resolveHybridPortBounds(nodeId);
+        for (int p = bounds[0]; p <= bounds[1]; p++) {
+            if (!used.contains(p)) {
+                return p;
+            }
+        }
+        for (int p = bounds[2]; p <= bounds[3]; p++) {
             if (!used.contains(p)) {
                 return p;
             }
@@ -2161,39 +2409,28 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
      * gost 的 UDP 转发(Hy2/TUIC)只认 `$`、不认 per-IP;每车友独立一个限速器 → TCP+UDP 都限住、车友间互不影响。
      */
     private Integer perUserLimiterName(Long userId) {
-        // 基数与 CheckGostConfigAsync.PER_USER_LIMITER_BASE 共用:
-        // 那边靠这个基数放行,不把这类限速器当孤儿删掉(删了就等于没限速)
         return (int) (com.admin.common.task.CheckGostConfigAsync.PER_USER_LIMITER_BASE + userId);
     }
 
-    /**
-     * 建 hybrid 转发,端口被占(DB 里占了 / 或节点 OS 层被残留服务占了)就自动往上找下一个可用,直到成功。
-     * createForwardForUser 失败时会自己 removeById 清理,所以重试很干净。
-     */
-    /** 一次分配里最多试几个端口。每试一个都是一次节点往返(最多 10 秒),
-     *  不设上限的话最坏要试两万次 —— 用户看到的就是面板卡死、CPU 打满。 */
     private static final int MAX_PORT_TRIES = 25;
 
     private R createForwardAutoPort(ForwardDto fdto, User user, Long nodeId) {
         return createForwardAutoPort(fdto, user, nodeId, new java.util.HashSet<>());
     }
 
-    /**
-     * 自动挑端口建转发。
-     *
-     * knownBusy:本次分配过程中已经确认「机器上被别的程序占了」的端口。
-     * allocateHybridPort 只查得到数据库里的占用,查不到 OS 层的,所以那些端口
-     * 每个协议都会重新踩一遍 —— 一台机 6 个协议就是 6 倍的无效往返。
-     * 把踩过的坑记下来传给后面的协议,同一个端口只吃一次亏。
-     */
     private R createForwardAutoPort(ForwardDto fdto, User user, Long nodeId, java.util.Set<Integer> knownBusy) {
-        Integer start = allocateHybridPort(nodeId);
-        int from = (start != null) ? start : 20000;
+        int[] bounds = resolveHybridPortBounds(nodeId);
+        Integer firstCandidate = allocateHybridPort(nodeId, knownBusy);
+        if (firstCandidate == null) {
+            return R.err("当前节点可用端口范围(" + bounds[2] + "-" + bounds[3] + ")已无空闲端口");
+        }
+        int from = firstCandidate;
         int tried = 0;
         int lastTried = from;
-        for (int p = from; p <= 39999 && tried < MAX_PORT_TRIES; p++) {
-            if (knownBusy.contains(p)) {
-                continue; // 本次分配里已经确认被占,不用再问节点一次
+        while (tried < MAX_PORT_TRIES) {
+            Integer p = (tried == 0) ? firstCandidate : allocateHybridPort(nodeId, knownBusy);
+            if (p == null) {
+                break;
             }
             tried++;
             lastTried = p;
@@ -2203,7 +2440,6 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
                 return fr;
             }
             String msg = fr.getMsg() == null ? "" : fr.getMsg();
-            // 端口被占(DB 已用 / OS 已用 / 不在范围)→ 记下来换下一个;其他错误直接返回
             if (msg.contains("already in use") || msg.contains("已被占用") || msg.contains("不在允许范围")) {
                 knownBusy.add(p);
                 continue;
@@ -2308,16 +2544,30 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         return fresh != null ? fresh : tunnel;
     }
 
-    /** 分配 sing-box 本机监听口(40000+,避开 gost 公网口段) */
-    private Integer allocateListenPort(Long nodeId) {
+    /** 分配 sing-box 本机监听口(40000-65535,避开 gost 公网口段与当前节点已占用端口) */
+    private Integer allocateListenPort(Long nodeId, java.util.Set<Integer> usedPorts) {
         List<Inbound> inbounds = this.list(new QueryWrapper<Inbound>().eq("node_id", nodeId));
         int max = SINGBOX_LISTEN_BASE - 1;
-        for (Inbound in : inbounds) {
-            if (in.getListenPort() != null && in.getListenPort() > max) {
-                max = in.getListenPort();
+        if (inbounds != null) {
+            for (Inbound in : inbounds) {
+                Integer lp = in == null ? null : in.getListenPort();
+                if (lp != null && lp >= SINGBOX_LISTEN_BASE && lp < 65535 && lp > max) {
+                    max = lp;
+                }
             }
         }
-        return max + 1;
+        java.util.Set<Integer> used = usedPorts != null ? usedPorts : collectNodeUsedPorts(nodeId);
+        for (int p = max + 1; p <= 65535; p++) {
+            if (!used.contains(p)) {
+                return p;
+            }
+        }
+        for (int p = SINGBOX_LISTEN_BASE; p <= max; p++) {
+            if (!used.contains(p)) {
+                return p;
+            }
+        }
+        return null;
     }
 
     /** 随机 8 位十六进制 shortId */
@@ -2362,13 +2612,23 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         }
         List<Inbound> inbounds = this.list(iqw);
         int updated = 0;
-        for (Inbound in : inbounds) {
-            List<InboundUser> ius = inboundUserMapper.selectList(
-                    new QueryWrapper<InboundUser>().eq("inbound_id", in.getId()).eq("user_id", userId));
-            for (InboundUser iu : ius) {
-                iu.setSubToken(newToken);
-                inboundUserMapper.updateById(iu);
-                updated++;
+        if (inbounds != null && !inbounds.isEmpty()) {
+            List<Long> inboundIds = new java.util.ArrayList<>();
+            for (Inbound in : inbounds) {
+                if (in != null && in.getId() != null) {
+                    inboundIds.add(in.getId());
+                }
+            }
+            if (!inboundIds.isEmpty()) {
+                List<InboundUser> ius = inboundUserMapper.selectList(
+                        new QueryWrapper<InboundUser>().in("inbound_id", inboundIds).eq("user_id", userId));
+                if (ius != null) {
+                    for (InboundUser iu : ius) {
+                        iu.setSubToken(newToken);
+                        inboundUserMapper.updateById(iu);
+                        updated++;
+                    }
+                }
             }
         }
         if (line == null && updated == 0) {
@@ -2479,13 +2739,16 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             if (iu.getStatus() != null && iu.getStatus() == 0) continue;
             byUser.computeIfAbsent(iu.getUserId(), k -> new java.util.ArrayList<>()).add(iu);
         }
+        java.util.Map<Long, Forward> forwardCache = preloadForwardsForUsers(ius);
+        java.util.Map<Long, User> userCache = preloadUsersByIds(byUser.keySet());
+        java.util.Map<Long, InboundLine> lineByUser = preloadNodeLines(nodeId, landingId);
         String host = linkHost(node);
         com.alibaba.fastjson.JSONArray result = new com.alibaba.fastjson.JSONArray();
         for (java.util.Map.Entry<Long, List<InboundUser>> entry : byUser.entrySet()) {
             Long uid = entry.getKey();
-            User u = userMapper.selectById(uid);
+            User u = userCache.get(uid);
             String userName = u != null ? u.getUser() : ("用户#" + uid);
-            InboundLine lineRec = getLine(uid, nodeId, landingId);
+            InboundLine lineRec = lineByUser.get(uid);
             Integer lineStatus = lineRec != null ? lineRec.getStatus() : 1;
             String token = lineRec != null ? lineRec.getSubToken() : null;
             long lineFlow = 0L;
@@ -2497,7 +2760,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
                 }
                 Forward f = null;
                 if (iu.getGostForwardId() != null) {
-                    f = forwardMapper.selectById(iu.getGostForwardId());
+                    f = forwardCache.get(iu.getGostForwardId());
                     if (f != null) {
                         lineFlow += (f.getInFlow() == null ? 0L : f.getInFlow())
                                 + (f.getOutFlow() == null ? 0L : f.getOutFlow());
@@ -2562,5 +2825,247 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             result.add(item);
         }
         return R.ok(result);
+    }
+
+    // -------- 批量预加载与输入清洗辅助方法(消除 N+1 查询风暴) --------
+
+    private static String sanitizeWsPath(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String cleaned = raw.replaceAll("[\\p{Cntrl}\\s#]+", "");
+        return cleaned.isEmpty() ? null : cleaned;
+    }
+
+    private static String sanitizeWsHost(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String cleaned = raw.replaceAll("[\\p{Cntrl}\\s/#?]+", "");
+        return cleaned.isEmpty() ? null : cleaned;
+    }
+
+    private static String accountBlockReason(User owner, long now) {
+        if (owner == null) {
+            return com.admin.common.task.AccountPauseStore.REASON_DISABLED;
+        }
+        if (com.admin.common.utils.AccountLimits.expired(owner.getExpTime(), now)) {
+            return com.admin.common.task.AccountPauseStore.REASON_EXPIRED;
+        }
+        if (com.admin.common.utils.AccountLimits.disabled(owner.getStatus())) {
+            return com.admin.common.task.AccountPauseStore.REASON_DISABLED;
+        }
+        return com.admin.common.task.AccountPauseStore.REASON_FLOW;
+    }
+
+    private java.util.Map<Long, Inbound> preloadInboundsForUsers(List<InboundUser> ius) {
+        java.util.Map<Long, Inbound> map = new HashMap<>();
+        if (ius == null || ius.isEmpty()) {
+            return map;
+        }
+        java.util.Set<Long> ids = new java.util.LinkedHashSet<>();
+        for (InboundUser iu : ius) {
+            if (iu != null && iu.getInboundId() != null) {
+                ids.add(iu.getInboundId());
+            }
+        }
+        if (ids.isEmpty()) {
+            return map;
+        }
+        if (ids.size() > 1 && this.getBaseMapper() != null) {
+            List<Inbound> batch = this.getBaseMapper().selectBatchIds(ids);
+            if (batch != null) {
+                for (Inbound in : batch) {
+                    if (in != null && in.getId() != null) {
+                        map.put(in.getId(), in);
+                    }
+                }
+            }
+            return map;
+        }
+        for (Long id : ids) {
+            Inbound in = this.getById(id);
+            if (in != null) {
+                map.put(id, in);
+            }
+        }
+        return map;
+    }
+
+    private java.util.Map<Long, Forward> preloadForwardsForUsers(List<InboundUser> ius) {
+        java.util.Map<Long, Forward> map = new HashMap<>();
+        if (ius == null || ius.isEmpty() || forwardMapper == null) {
+            return map;
+        }
+        java.util.Set<Long> ids = new java.util.LinkedHashSet<>();
+        for (InboundUser iu : ius) {
+            if (iu != null && iu.getGostForwardId() != null) {
+                ids.add(iu.getGostForwardId());
+            }
+        }
+        if (ids.isEmpty()) {
+            return map;
+        }
+        if (ids.size() == 1) {
+            Long single = ids.iterator().next();
+            Forward f = forwardMapper.selectById(single);
+            if (f != null) {
+                map.put(single, f);
+            }
+            return map;
+        }
+        List<Forward> batch = forwardMapper.selectBatchIds(ids);
+        if (batch != null && !batch.isEmpty()) {
+            for (Forward f : batch) {
+                if (f != null && f.getId() != null) {
+                    map.put(f.getId(), f);
+                }
+            }
+        }
+        return map;
+    }
+
+    private java.util.Map<Long, Node> preloadNodesForInbounds(java.util.Collection<Inbound> inbounds) {
+        java.util.Map<Long, Node> map = new HashMap<>();
+        if (inbounds == null || inbounds.isEmpty() || nodeMapper == null) {
+            return map;
+        }
+        java.util.Set<Long> ids = new java.util.LinkedHashSet<>();
+        for (Inbound in : inbounds) {
+            if (in != null && in.getNodeId() != null) {
+                ids.add(in.getNodeId());
+            }
+        }
+        if (ids.isEmpty()) {
+            return map;
+        }
+        if (ids.size() == 1) {
+            Long single = ids.iterator().next();
+            Node n = nodeMapper.selectById(single);
+            if (n != null) {
+                map.put(single, n);
+            }
+            return map;
+        }
+        List<Node> batch = nodeMapper.selectBatchIds(ids);
+        if (batch != null && !batch.isEmpty()) {
+            for (Node n : batch) {
+                if (n != null && n.getId() != null) {
+                    map.put(n.getId(), n);
+                }
+            }
+        }
+        return map;
+    }
+
+    private java.util.Map<Long, com.admin.entity.Landing> preloadLandingsForInbounds(java.util.Collection<Inbound> inbounds) {
+        java.util.Map<Long, com.admin.entity.Landing> map = new HashMap<>();
+        if (inbounds == null || inbounds.isEmpty() || landingMapper == null) {
+            return map;
+        }
+        java.util.Set<Long> ids = new java.util.LinkedHashSet<>();
+        for (Inbound in : inbounds) {
+            if (in != null && in.getLandingId() != null) {
+                ids.add(in.getLandingId());
+            }
+        }
+        if (ids.isEmpty()) {
+            return map;
+        }
+        if (ids.size() == 1) {
+            Long single = ids.iterator().next();
+            com.admin.entity.Landing l = landingMapper.selectById(single);
+            if (l != null) {
+                map.put(single, l);
+            }
+            return map;
+        }
+        List<com.admin.entity.Landing> batch = landingMapper.selectBatchIds(ids);
+        if (batch != null && !batch.isEmpty()) {
+            for (com.admin.entity.Landing l : batch) {
+                if (l != null && l.getId() != null) {
+                    map.put(l.getId(), l);
+                }
+            }
+        }
+        return map;
+    }
+
+    private java.util.Map<Long, String> preloadLandingNamesForInbounds(java.util.Collection<Inbound> inbounds) {
+        java.util.Map<Long, String> names = new HashMap<>();
+        java.util.Map<Long, com.admin.entity.Landing> loaded = preloadLandingsForInbounds(inbounds);
+        if (inbounds != null) {
+            for (Inbound in : inbounds) {
+                if (in != null && in.getLandingId() != null) {
+                    Long lid = in.getLandingId();
+                    com.admin.entity.Landing l = loaded.get(lid);
+                    names.put(lid, (l != null && l.getName() != null) ? l.getName() : ("落地#" + lid));
+                }
+            }
+        }
+        return names;
+    }
+
+    private java.util.Map<String, InboundLine> preloadUserLines(Long userId) {
+        java.util.Map<String, InboundLine> map = new HashMap<>();
+        if (userId == null || inboundLineMapper == null) {
+            return map;
+        }
+        List<InboundLine> lines = inboundLineMapper.selectList(new QueryWrapper<InboundLine>().eq("user_id", userId));
+        if (lines != null) {
+            for (InboundLine line : lines) {
+                if (line != null && line.getNodeId() != null) {
+                    long lid = line.getLandingId() == null ? 0L : line.getLandingId();
+                    map.put(line.getNodeId() + "|" + lid, line);
+                }
+            }
+        }
+        return map;
+    }
+
+    private java.util.Map<Long, InboundLine> preloadNodeLines(Long nodeId, Long landingId) {
+        java.util.Map<Long, InboundLine> map = new HashMap<>();
+        if (nodeId == null || inboundLineMapper == null) {
+            return map;
+        }
+        QueryWrapper<InboundLine> lw = new QueryWrapper<InboundLine>().eq("node_id", nodeId);
+        if (landingId != null) {
+            lw.eq("landing_id", landingId);
+        } else {
+            lw.isNull("landing_id");
+        }
+        List<InboundLine> lines = inboundLineMapper.selectList(lw);
+        if (lines != null) {
+            for (InboundLine line : lines) {
+                if (line != null && line.getUserId() != null) {
+                    map.putIfAbsent(line.getUserId(), line);
+                }
+            }
+        }
+        return map;
+    }
+
+    private java.util.Map<Long, User> preloadUsersByIds(java.util.Collection<Long> userIds) {
+        java.util.Map<Long, User> map = new HashMap<>();
+        if (userIds == null || userIds.isEmpty() || userMapper == null) {
+            return map;
+        }
+        if (userIds.size() == 1) {
+            Long single = userIds.iterator().next();
+            User u = userMapper.selectById(single);
+            if (u != null) {
+                map.put(single, u);
+            }
+            return map;
+        }
+        List<User> batch = userMapper.selectBatchIds(userIds);
+        if (batch != null && !batch.isEmpty()) {
+            for (User u : batch) {
+                if (u != null && u.getId() != null) {
+                    map.put(u.getId(), u);
+                }
+            }
+        }
+        return map;
     }
 }

@@ -131,6 +131,7 @@ public class TunnelServiceImpl extends ServiceImpl<TunnelMapper, Tunnel> impleme
 
         // 4. 构建隧道实体
         Tunnel tunnel = buildTunnelEntity(tunnelDto, inNodeValidation.getNode());
+        tunnel.setInterfaceName(StrUtil.isBlank(tunnel.getInterfaceName()) ? null : tunnel.getInterfaceName().trim());
 
         // 5. 根据隧道类型设置出口参数
         R outNodeSetupResult = setupOutNodeParameters(tunnel, tunnelDto, StrUtil.trim(inNodeValidation.getNode().getServerIp()));
@@ -179,27 +180,35 @@ public class TunnelServiceImpl extends ServiceImpl<TunnelMapper, Tunnel> impleme
         if (nameValidationResult.getCode() != 0) {
             return nameValidationResult;
         }
+        String normalizedInterface = StrUtil.isBlank(tunnelUpdateDto.getInterfaceName())
+                ? null : tunnelUpdateDto.getInterfaceName().trim();
+        String existingInterface = StrUtil.isBlank(existingTunnel.getInterfaceName())
+                ? null : existingTunnel.getInterfaceName().trim();
         int up = 0;
         if (!Objects.equals(existingTunnel.getTcpListenAddr(), tunnelUpdateDto.getTcpListenAddr()) ||
                 !Objects.equals(existingTunnel.getUdpListenAddr(), tunnelUpdateDto.getUdpListenAddr()) ||
                 !Objects.equals(existingTunnel.getProtocol(), tunnelUpdateDto.getProtocol()) ||
-                !Objects.equals(existingTunnel.getInterfaceName(), tunnelUpdateDto.getInterfaceName())) {
+                !Objects.equals(existingInterface, normalizedInterface)) {
             up++;
         }
 
-
-        // 5. 更新允许修改的字段
+        // 5. 更新允许修改的字段（清空网卡名时需在重推前显式落库置 NULL，否则 repushForward 重查仍读到旧网卡）
         existingTunnel.setName(tunnelUpdateDto.getName());
         existingTunnel.setFlow(tunnelUpdateDto.getFlow());
         existingTunnel.setTcpListenAddr(tunnelUpdateDto.getTcpListenAddr());
         existingTunnel.setUdpListenAddr(tunnelUpdateDto.getUdpListenAddr());
         existingTunnel.setTrafficRatio(tunnelUpdateDto.getTrafficRatio());
         existingTunnel.setProtocol(tunnelUpdateDto.getProtocol());
-        existingTunnel.setInterfaceName(tunnelUpdateDto.getInterfaceName());
+        existingTunnel.setInterfaceName(normalizedInterface);
         this.updateById(existingTunnel);
+        if (normalizedInterface == null && existingTunnel.getInterfaceName() == null
+                && existingInterface != null && this.getBaseMapper() != null) {
+            this.update(new UpdateWrapper<Tunnel>()
+                    .eq("id", existingTunnel.getId())
+                    .set("interface_name", null));
+        }
         int err = 0;
         if (up != 0){
-            System.out.println("123123");
             List<Forward> tunnel = forwardService.list(new QueryWrapper<Forward>().eq("tunnel_id", tunnelUpdateDto.getId()));
             if (!tunnel.isEmpty()) {
                 for (Forward forward : tunnel) {

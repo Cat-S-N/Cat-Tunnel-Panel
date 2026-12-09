@@ -30,6 +30,8 @@ public class ForwardWithTunnelDto {
      */
     private Integer inPort;
 
+    private Integer outPort;
+
     /**
      * 远程地址
      */
@@ -62,6 +64,12 @@ public class ForwardWithTunnelDto {
      */
     private String inIp;
 
+    private String outIp;
+
+    private Integer type;
+
+    private String protocol;
+
     private String userName;
 
 
@@ -89,6 +97,10 @@ public class ForwardWithTunnelDto {
     private Integer inx;
 
     private String interfaceName;
+
+    private Integer speedId;
+
+    private Long expTime;
 
     /**
      * 是否是「搭协议/搭中转」时自动生成的转发。

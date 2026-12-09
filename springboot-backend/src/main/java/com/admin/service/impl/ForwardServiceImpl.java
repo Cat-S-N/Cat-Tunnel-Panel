@@ -15,6 +15,7 @@ import com.admin.mapper.ForwardMapper;
 import com.admin.mapper.InboundMapper;
 import com.admin.service.*;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.alibaba.fastjson.JSONObject;
 import lombok.Data;
@@ -181,6 +182,7 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
         // 3. 建 Forward,归属【指定用户】(而非当前登录管理员),便于按用户汇总流量/到期
         Forward forward = new Forward();
         BeanUtils.copyProperties(forwardDto, forward);
+        forward.setInterfaceName(normalizeOptionalInterface(forward.getInterfaceName()));
         if (forward.getStrategy() == null || forward.getStrategy().isEmpty()) {
             forward.setStrategy("fifo");
         }
@@ -467,8 +469,15 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
             return gostResult;
         }
         updatedForward.setStatus(1);
-        // 9. 保存更新
+        // 9. 保存更新（interfaceName 清空为 null 时需显式置空，绕开默认 NOT_NULL 更新策略）
         boolean result = this.updateById(updatedForward);
+        if (result && updatedForward.getInterfaceName() == null
+                && existForward.getInterfaceName() != null && !existForward.getInterfaceName().isEmpty()
+                && this.getBaseMapper() != null) {
+            this.update(new UpdateWrapper<Forward>()
+                    .eq("id", updatedForward.getId())
+                    .set("interface_name", null));
+        }
         return result ? R.ok("端口转发更新成功") : R.err("端口转发更新失败");
     }
 
@@ -828,22 +837,28 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
                 }
             }
 
-            // 4. 批量更新排序
-            List<Forward> forwardsToUpdate = new ArrayList<>();
+            // 4. 仅更新 inx 排序列（严禁 new Forward() + updateBatchById：speedId 与 expTime 配置了
+            //    FieldStrategy.IGNORED，裸对象会触发 SET speed_id=NULL, exp_time=NULL 清空限速与到期时间！）
+            boolean isAdmin = currentUser.getRoleId() == ADMIN_ROLE_ID;
+            int updatedCount = 0;
             for (Map<String, Object> forwardData : forwardsList) {
                 Long id = Long.valueOf(forwardData.get("id").toString());
                 Integer inx = Integer.valueOf(forwardData.get("inx").toString());
 
-                Forward forward = new Forward();
-                forward.setId(id);
-                forward.setInx(inx);
-                forwardsToUpdate.add(forward);
+                UpdateWrapper<Forward> uw = new UpdateWrapper<Forward>()
+                        .eq("id", id)
+                        .set("inx", inx);
+                if (!isAdmin) {
+                    uw.eq("user_id", currentUser.getUserId());
+                }
+                if (this.update(uw)) {
+                    updatedCount++;
+                }
             }
 
-            // 5. 执行批量更新
-            boolean success = this.updateBatchById(forwardsToUpdate);
-            if (success) {
-                log.info("用户 {} 更新了 {} 个转发的排序", currentUser.getUserName(), forwardsToUpdate.size());
+            // 5. 返回排序结果
+            if (updatedCount > 0 || forwardsList.isEmpty()) {
+                log.info("用户 {} 更新了 {} 个转发的排序", currentUser.getUserName(), updatedCount);
                 return R.ok("排序更新成功");
             } else {
                 return R.err("排序更新失败");
@@ -1140,6 +1155,12 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
      */
     private R checkUserFlowLimits(Integer userId, Tunnel tunnel) {
         User userInfo = userService.getById(userId);
+        if (userInfo == null) {
+            return R.err("用户不存在");
+        }
+        if (com.admin.common.utils.AccountLimits.disabled(userInfo.getStatus())) {
+            return R.err("当前账号已停用");
+        }
         if (userInfo.getExpTime() != null && userInfo.getExpTime() > 0 && userInfo.getExpTime() <= System.currentTimeMillis()) {
             return R.err("当前账号已到期");
         }
@@ -1148,6 +1169,9 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
         if (userTunnel == null) {
             return R.err("你没有该隧道权限");
         }
+        if (userTunnel.getStatus() != null && userTunnel.getStatus() != 1) {
+            return R.err("该隧道权限已禁用，无法恢复服务");
+        }
 
         // 检查隧道权限到期时间
         if (userTunnel.getExpTime() != null && userTunnel.getExpTime() > 0 && userTunnel.getExpTime() <= System.currentTimeMillis()) {
@@ -1155,15 +1179,22 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
         }
 
         // 检查用户总流量限制
-        if (userInfo.getFlow() * BYTES_TO_GB <= userInfo.getInFlow() + userInfo.getOutFlow()) {
+        long userQuotaGb = userInfo.getFlow() == null ? 0L : userInfo.getFlow();
+        long userUsed = (userInfo.getInFlow() == null ? 0L : userInfo.getInFlow())
+                + (userInfo.getOutFlow() == null ? 0L : userInfo.getOutFlow());
+        long userLimitBytes = userQuotaGb > Long.MAX_VALUE / BYTES_TO_GB ? Long.MAX_VALUE : userQuotaGb * BYTES_TO_GB;
+        if (userLimitBytes <= userUsed) {
             return R.err("用户总流量已用完，无法恢复服务");
         }
 
         // 检查隧道流量限制
         // 数据库中的流量已按计费类型处理，直接使用总和
-        long tunnelFlow = userTunnel.getInFlow() + userTunnel.getOutFlow();
+        long tunnelFlow = (userTunnel.getInFlow() == null ? 0L : userTunnel.getInFlow())
+                + (userTunnel.getOutFlow() == null ? 0L : userTunnel.getOutFlow());
+        long tunnelQuotaGb = userTunnel.getFlow() == null ? 0L : userTunnel.getFlow();
+        long tunnelLimitBytes = tunnelQuotaGb > Long.MAX_VALUE / BYTES_TO_GB ? Long.MAX_VALUE : tunnelQuotaGb * BYTES_TO_GB;
 
-        if (userTunnel.getFlow() * BYTES_TO_GB <= tunnelFlow) {
+        if (tunnelLimitBytes <= tunnelFlow) {
             return R.err("该隧道流量已用完，无法恢复服务");
         }
 
@@ -1208,6 +1239,14 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
         return PortAllocation.success(inPort, outPort);
     }
 
+    private static String normalizeOptionalInterface(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String t = raw.trim();
+        return t.isEmpty() ? null : t;
+    }
+
     /**
      * 创建Forward实体对象
      */
@@ -1215,6 +1254,7 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
         Forward forward = new Forward();
         // 先复制DTO的属性，再设置其他属性，避免被覆盖
         BeanUtils.copyProperties(forwardDto, forward);
+        forward.setInterfaceName(normalizeOptionalInterface(forward.getInterfaceName()));
         forward.setStatus(FORWARD_STATUS_ACTIVE);
         forward.setInPort(portAllocation.getInPort());
         forward.setOutPort(portAllocation.getOutPort());
@@ -1231,6 +1271,7 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
     private Forward updateForwardEntity(ForwardUpdateDto forwardUpdateDto, Forward existForward, Tunnel tunnel) {
         Forward forward = new Forward();
         BeanUtils.copyProperties(forwardUpdateDto, forward);
+        forward.setInterfaceName(normalizeOptionalInterface(forward.getInterfaceName()));
 
         // 处理端口分配逻辑
         boolean tunnelChanged = !existForward.getTunnelId().equals(forwardUpdateDto.getTunnelId());
@@ -1501,11 +1542,8 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
      * 创建链服务
      */
     private R createChainService(Node inNode, String serviceName, String outIp, Integer outPort, String protocol, String interfaceName) {
-        outIp = StrUtil.trim(outIp); // 老数据的隧道 out_ip 可能带空格,"IP :端口" gost 解析不了
-        String remoteAddr = outIp + ":" + outPort;
-        if (outIp.contains(":")) {
-            remoteAddr = "[" + outIp + "]:" + outPort;
-        }
+        String host = com.admin.common.utils.SingboxUtil.uriHost(outIp);
+        String remoteAddr = (host == null ? "" : host) + ":" + outPort;
         GostDto result = GostUtil.AddChains(inNode.getId(), serviceName, remoteAddr, protocol, interfaceName);
         return isGostOperationSuccess(result) ? R.ok() : R.err(result.getMsg());
     }
@@ -1531,12 +1569,8 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
      */
     private R updateChainService(Node inNode, List<String> names, String outIp, Integer outPort, String protocol, String interfaceName, String[] used) {
         String serviceName = names.get(0);
-        outIp = StrUtil.trim(outIp); // 老数据的隧道 out_ip 可能带空格
-        // 创建新链
-        String remoteAddr = outIp + ":" + outPort;
-        if (outIp.contains(":")) {
-            remoteAddr = "[" + outIp + "]:" + outPort;
-        }
+        String host = com.admin.common.utils.SingboxUtil.uriHost(outIp);
+        String remoteAddr = (host == null ? "" : host) + ":" + outPort;
         String addr = remoteAddr;
         GostDto createResult = GostDeleteFallback.firstFound(names, n -> GostUtil.UpdateChains(inNode.getId(), n, addr, protocol, interfaceName), used);
         if (createResult.getMsg().contains(GOST_NOT_FOUND_MSG)) {

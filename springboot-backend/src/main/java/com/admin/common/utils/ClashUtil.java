@@ -2,6 +2,9 @@ package com.admin.common.utils;
 
 import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.nodes.Tag;
+import org.yaml.snakeyaml.representer.Represent;
+import org.yaml.snakeyaml.representer.Representer;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -9,8 +12,10 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Clash / Mihomo 订阅(YAML)。
@@ -50,12 +55,13 @@ public class ClashUtil {
                                               String uuid, String password, String sni,
                                               String publicKey, String shortId, String ssMethod,
                                               String wsPath, String wsHost) {
-        if (protocol == null || server == null || port == null) {
+        String cleanServer = SingboxUtil.bareHost(server);
+        if (protocol == null || cleanServer == null || cleanServer.isEmpty() || port == null) {
             return null;
         }
         Map<String, Object> p = new LinkedHashMap<>();
         p.put("name", name);
-        p.put("server", server);
+        p.put("server", cleanServer);
         p.put("port", port);
 
         switch (protocol) {
@@ -249,7 +255,48 @@ public class ClashUtil {
         // 折出来的 YAML 有些客户端解析会出错。
         opts.setWidth(4096);
         opts.setAllowUnicode(true);
-        return new Yaml(opts).dump(root);
+        Representer representer = new Representer(opts) {
+            {
+                final Represent defaultStringRep = this.representers.get(String.class);
+                this.representers.put(String.class, data -> {
+                    String s = (String) data;
+                    if (needsYamlQuoting(s)) {
+                        return representScalar(Tag.STR, s, DumperOptions.ScalarStyle.DOUBLE_QUOTED);
+                    }
+                    return defaultStringRep.representData(data);
+                });
+            }
+        };
+        return new Yaml(representer, opts).dump(root);
+    }
+
+    private static final Pattern YAML_AMBIGUOUS_NUMERIC = Pattern.compile(
+            "^[+-]?(?:0[xXoObB][0-9a-fA-F_]+|[0-9][0-9_]*(?:\\.[0-9_]*)?(?:[eE][+-]?[0-9_]+)?|\\.[0-9_]+(?:[eE][+-]?[0-9_]+)?|[0-9]+(?::[0-5]?[0-9])+)$"
+    );
+
+    private static final Set<String> YAML_AMBIGUOUS_KEYWORDS = new HashSet<>(Arrays.asList(
+            "~", "null", "true", "false", "yes", "no", "on", "off", "y", "n",
+            ".inf", "+.inf", "-.inf", ".nan"
+    ));
+
+    /**
+     * 判断字符串是否可能被 YAML 1.1 / YAML 1.2（如 Mihomo 的 gopkg.in/yaml.v3）误解析为
+     * 数字（例如 8 位 hex short-id 命中科学计数法 "123456e7" 或纯数字 "12345678"）、布尔、空值或特殊指示符。
+     */
+    static boolean needsYamlQuoting(String s) {
+        if (s == null || s.isEmpty()) {
+            return false;
+        }
+        char first = s.charAt(0);
+        char last = s.charAt(s.length() - 1);
+        if (first <= ' ' || last <= ' ') {
+            return true;
+        }
+        String lower = s.toLowerCase(Locale.ROOT);
+        if (YAML_AMBIGUOUS_KEYWORDS.contains(lower)) {
+            return true;
+        }
+        return YAML_AMBIGUOUS_NUMERIC.matcher(s).matches();
     }
 
     /**

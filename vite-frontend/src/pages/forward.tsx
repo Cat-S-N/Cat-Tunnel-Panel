@@ -673,7 +673,7 @@ export default function ForwardPage() {
           tunnelId: form.tunnelId,
           inPort: form.inPort,
           remoteAddr: processedRemoteAddr,
-          interfaceName: form.interfaceName,
+          interfaceName: (form.interfaceName || '').trim(),
           strategy: addressCount > 1 ? form.strategy : 'fifo',
           expTime: form.expTime,
           speedId: form.speedId
@@ -686,7 +686,7 @@ export default function ForwardPage() {
           tunnelId: form.tunnelId,
           inPort: form.inPort,
           remoteAddr: processedRemoteAddr,
-          interfaceName: form.interfaceName,
+          interfaceName: (form.interfaceName || '').trim(),
           strategy: addressCount > 1 ? form.strategy : 'fifo',
           expTime: form.expTime,
           speedId: form.speedId
@@ -1417,8 +1417,16 @@ export default function ForwardPage() {
             {/* 地址信息 */}
             <div className="space-y-1">
               <div 
+                role="button"
+                tabIndex={0}
                 className="tms-inline-panel cursor-pointer px-2 py-1 bg-default-50 dark:bg-default-100/50 hover:bg-default-100 dark:hover:bg-default-200/50 rounded border border-default-200 dark:border-default-300 transition-colors duration-200"
                 onClick={() => showAddressModal(forward.inIp, forward.inPort, '入口地址', `in-${forward.id}`)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    showAddressModal(forward.inIp, forward.inPort, '入口地址', `in-${forward.id}`);
+                  }
+                }}
                 title={hasMultipleAddresses(forward.inIp) ? `点击查看全部入口地址：${formatInAddress(forward.inIp, forward.inPort)}` : `点击复制入口地址：${formatInAddress(forward.inIp, forward.inPort)}`}
               >
                 <div className="flex items-center justify-between gap-1.5">
@@ -1439,8 +1447,16 @@ export default function ForwardPage() {
               </div>
               
               <div 
+                role="button"
+                tabIndex={0}
                 className="tms-inline-panel cursor-pointer px-2 py-1 bg-default-50 dark:bg-default-100/50 hover:bg-default-100 dark:hover:bg-default-200/50 rounded border border-default-200 dark:border-default-300 transition-colors duration-200"
                 onClick={() => showAddressModal(forward.remoteAddr, null, '目标地址', `out-${forward.id}`)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    showAddressModal(forward.remoteAddr, null, '目标地址', `out-${forward.id}`);
+                  }
+                }}
                 title={hasMultipleAddresses(forward.remoteAddr) ? `点击查看全部目标地址：${formatRemoteAddress(forward.remoteAddr)}` : `点击复制目标地址：${formatRemoteAddress(forward.remoteAddr)}`}
               >
                 <div className="flex items-center justify-between gap-1.5">
@@ -2181,7 +2197,7 @@ export default function ForwardPage() {
                 </ModalHeader>
                 <ModalBody>
                   <p className="text-default-600">
-                    确定要删除转发 <span className="font-semibold text-foreground">"{forwardToDelete?.name}"</span> 吗？
+                    确定要删除转发 <span className="font-semibold text-foreground">&quot;{forwardToDelete?.name}&quot;</span> 吗？
                   </p>
                   <p className="text-small text-default-500 mt-2">
                     此操作无法撤销，删除后该转发将永久消失。

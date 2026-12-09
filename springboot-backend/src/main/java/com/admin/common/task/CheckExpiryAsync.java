@@ -72,6 +72,14 @@ public class CheckExpiryAsync {
     @Resource
     private AccountLineResume accountLineResume;
 
+    @Resource
+    @Lazy
+    private com.admin.service.UserTunnelService userTunnelService;
+
+    @Resource
+    @Lazy
+    private com.admin.service.InboundService inboundService;
+
     private static final long BYTES_TO_GB = 1024L * 1024L * 1024L;
 
     /**
@@ -94,6 +102,13 @@ public class CheckExpiryAsync {
             retryAccountResume();
         } catch (Exception e) {
             log.warn("账号放开后补恢复失败: {}", e.getMessage());
+        }
+        try {
+            if (inboundService != null) {
+                inboundService.reconcileDirtySingboxNodes();
+            }
+        } catch (Exception e) {
+            log.warn("节点 sing-box 脏配置对账补推失败: {}", e.getMessage());
         }
     }
 
@@ -122,17 +137,18 @@ public class CheckExpiryAsync {
         }
     }
 
-    /** 账号总闸:到期或被停用 → 这个人名下所有转发一起停 */
+    /** 账号总闸:到期、被停用或账号总流量跑满 → 这个人名下所有转发一起停 */
     private void pauseExpiredAccounts() {
         long now = System.currentTimeMillis();
         List<User> users = userService.list();
         for (User u : users) {
-            if (u.getId() == null) {
+            if (u == null || u.getId() == null || com.admin.common.utils.AccountLimits.isAdmin(u)) {
                 continue;
             }
-            boolean expired = u.getExpTime() != null && u.getExpTime() > 0 && u.getExpTime() <= now;
-            boolean disabled = u.getStatus() != null && u.getStatus() != 1;
-            if (!expired && !disabled) {
+            boolean expired = com.admin.common.utils.AccountLimits.expired(u.getExpTime(), now);
+            boolean disabled = com.admin.common.utils.AccountLimits.disabled(u.getStatus());
+            boolean flowExceeded = com.admin.common.utils.AccountLimits.accountFlowExceeded(u);
+            if (!expired && !disabled && !flowExceeded) {
                 continue;
             }
             // 只挑还在跑的:已经停掉的不再重复下发
@@ -142,11 +158,16 @@ public class CheckExpiryAsync {
             if (live.isEmpty()) {
                 continue;
             }
-            for (Forward f : pauseForwards(live)) {
-                accountPauseStore.record(f, expired ? AccountPauseStore.REASON_EXPIRED : AccountPauseStore.REASON_DISABLED);
+            String reason = expired ? AccountPauseStore.REASON_EXPIRED
+                    : (disabled ? AccountPauseStore.REASON_DISABLED : AccountPauseStore.REASON_FLOW);
+            List<Forward> pausedNow = pauseAccountForwards(live);
+            for (Forward f : pausedNow) {
+                accountPauseStore.record(f, reason);
             }
-            log.info("账号[{}] {} → 已停 {} 条转发", u.getUser(),
-                    expired ? "已到期" : "被停用", live.size());
+            if (!pausedNow.isEmpty()) {
+                log.info("账号[{}] {} → 已停 {} 条转发", u.getUser(),
+                        expired ? "已到期" : (disabled ? "被停用" : "总流量跑满"), pausedNow.size());
+            }
         }
     }
 
@@ -157,17 +178,82 @@ public class CheckExpiryAsync {
     private void pauseExpiredOrDepletedLines() {
         long now = System.currentTimeMillis();
         List<InboundLine> lines = inboundLineMapper.selectList(new QueryWrapper<InboundLine>());
+        if (lines == null || lines.isEmpty()) {
+            return;
+        }
+        List<InboundLine> activeLines = new ArrayList<>();
+        java.util.Set<Long> userIds = new java.util.LinkedHashSet<>();
         for (InboundLine line : lines) {
-            if (line.getUserId() == null || line.getNodeId() == null) {
+            if (line == null || line.getUserId() == null || line.getNodeId() == null) {
                 continue;
             }
             // 已经被标记停用的线路不用再处理:要么早停过了,要么是车主手动停的
             if (line.getStatus() != null && line.getStatus() == 0) {
                 continue;
             }
+            activeLines.add(line);
+            userIds.add(line.getUserId());
+        }
+        if (activeLines.isEmpty()) {
+            return;
+        }
 
-            List<Forward> forwards = lineForwards(line.getUserId(), line.getNodeId(), line.getLandingId());
-            if (forwards.isEmpty()) {
+        // 批量预加载所有活跃线路涉及的 InboundUser / Inbound / Forward，消除每分钟 N+1 查询风暴
+        List<InboundUser> allIus = inboundUserMapper.selectList(new QueryWrapper<InboundUser>().in("user_id", userIds));
+        if (allIus == null || allIus.isEmpty()) {
+            return;
+        }
+        java.util.Set<Long> inboundIds = new java.util.LinkedHashSet<>();
+        java.util.Set<Long> forwardIds = new java.util.LinkedHashSet<>();
+        for (InboundUser iu : allIus) {
+            if (iu == null || iu.getGostForwardId() == null || iu.getInboundId() == null) {
+                continue;
+            }
+            inboundIds.add(iu.getInboundId());
+            forwardIds.add(iu.getGostForwardId());
+        }
+        if (inboundIds.isEmpty() || forwardIds.isEmpty()) {
+            return;
+        }
+        Map<Long, Inbound> inboundMap = new HashMap<>();
+        List<Inbound> loadedInbounds = inboundIds.size() == 1
+                ? java.util.Collections.singletonList(inboundMapper.selectById(inboundIds.iterator().next()))
+                : inboundMapper.selectBatchIds(inboundIds);
+        if (loadedInbounds != null) {
+            for (Inbound in : loadedInbounds) {
+                if (in != null && in.getId() != null) {
+                    inboundMap.put(in.getId(), in);
+                }
+            }
+        }
+        Map<Long, Forward> forwardMap = new HashMap<>();
+        List<Forward> loadedForwards = forwardService.list(new QueryWrapper<Forward>().in("id", forwardIds));
+        if (loadedForwards != null) {
+            for (Forward f : loadedForwards) {
+                if (f != null && f.getId() != null) {
+                    forwardMap.put(f.getId(), f);
+                }
+            }
+        }
+        // 按 (userId|nodeId|landingId) 归桶转发列表
+        Map<String, List<Forward>> forwardsByLineKey = new HashMap<>();
+        for (InboundUser iu : allIus) {
+            if (iu == null || iu.getUserId() == null || iu.getGostForwardId() == null) {
+                continue;
+            }
+            Inbound in = inboundMap.get(iu.getInboundId());
+            Forward f = forwardMap.get(iu.getGostForwardId());
+            if (in == null || f == null || in.getNodeId() == null) {
+                continue;
+            }
+            String key = lineBucketKey(iu.getUserId(), in.getNodeId(), in.getLandingId());
+            forwardsByLineKey.computeIfAbsent(key, k -> new ArrayList<>()).add(f);
+        }
+
+        for (InboundLine line : activeLines) {
+            List<Forward> forwards = forwardsByLineKey.get(
+                    lineBucketKey(line.getUserId(), line.getNodeId(), line.getLandingId()));
+            if (forwards == null || forwards.isEmpty()) {
                 continue;
             }
 
@@ -179,7 +265,7 @@ public class CheckExpiryAsync {
                     used += (f.getInFlow() == null ? 0L : f.getInFlow())
                             + (f.getOutFlow() == null ? 0L : f.getOutFlow());
                 }
-                depleted = used >= line.getFlow() * BYTES_TO_GB;
+                depleted = com.admin.common.utils.AccountLimits.lineDepleted(line.getFlow(), used);
             }
             if (!expired && !depleted) {
                 continue;
@@ -205,46 +291,79 @@ public class CheckExpiryAsync {
         }
     }
 
-    /** 该线路(车友 × 机器 × 落地)下的所有转发 */
-    private List<Forward> lineForwards(Long userId, Long nodeId, Long landingId) {
-        List<InboundUser> ius = inboundUserMapper.selectList(
-                new QueryWrapper<InboundUser>().eq("user_id", userId));
-        List<Long> forwardIds = new ArrayList<>();
-        Map<Long, Inbound> cache = new HashMap<>();
-        for (InboundUser iu : ius) {
-            if (iu.getGostForwardId() == null) {
-                continue;
-            }
-            Inbound in = cache.get(iu.getInboundId());
-            if (in == null) {
-                in = inboundMapper.selectById(iu.getInboundId());
-                if (in == null) {
-                    continue;
-                }
-                cache.put(iu.getInboundId(), in);
-            }
-            if (!nodeId.equals(in.getNodeId())) {
-                continue;
-            }
-            Long lid = in.getLandingId();
-            boolean sameLine = (landingId == null) ? (lid == null) : landingId.equals(lid);
-            if (sameLine) {
-                forwardIds.add(iu.getGostForwardId());
-            }
-        }
-        if (forwardIds.isEmpty()) {
-            return new ArrayList<>();
-        }
-        return forwardService.list(new QueryWrapper<Forward>().in("id", forwardIds));
+    private static String lineBucketKey(Long userId, Long nodeId, Long landingId) {
+        return userId + "|" + nodeId + "|" + (landingId == null ? 0L : landingId);
     }
 
     /**
-     * 真正去停。服务名必须按每条转发单独算(forwardId_userId_userTunnelId),
-     * 整批共用一个名字的话只有一条会真的停下来 —— FlowController.pauseService
-     * 以前就栽在这。这里的转发都来自协议/中转,没有 user_tunnel,所以恒为 0。
+     * 账号级暂停:既可能包含协议转发(_0),也可能包含手工隧道权限转发(_{userTunnelId})。
+     * 先按 (userId, tunnelId) 查候选服务名,利用 GostDeleteFallback.firstFound 精确命中真实服务名。
+     */
+    private List<Forward> pauseAccountForwards(List<Forward> forwards) {
+        List<Forward> stopped = new ArrayList<>();
+        Map<String, Integer> utCache = new HashMap<>();
+        for (Forward f : forwards) {
+            boolean wasRunning = f.getStatus() != null && f.getStatus() == 1;
+            boolean found = true;
+            try {
+                Tunnel tunnel = tunnelService.getById(f.getTunnelId());
+                if (tunnel != null) {
+                    Integer utId = resolveUserTunnelId(f.getUserId(), f.getTunnelId(), utCache);
+                    List<String> candidates = GostDeleteFallback.candidateNames(f.getId(), f.getUserId(), utId);
+                    String[] hit = new String[1];
+                    com.admin.common.dto.GostDto inRes = GostDeleteFallback.firstFound(
+                            candidates, n -> GostUtil.PauseService(tunnel.getInNodeId(), n), hit);
+                    if (tunnel.getType() != null && tunnel.getType() == 2) {
+                        GostDeleteFallback.firstFound(
+                                candidates, n -> GostUtil.PauseRemoteService(tunnel.getOutNodeId(), n));
+                    }
+                    found = !GostDeleteFallback.isNotFound(inRes, hit[0]);
+                }
+            } catch (Exception e) {
+                log.warn("账号巡检暂停转发[{}]异常,留待下轮重试: {}", f.getId(), e.getMessage());
+                continue;
+            }
+            if (!found) {
+                AutoPauseSkips.remember(f);
+                continue;
+            }
+            f.setStatus(0);
+            forwardService.updateById(f);
+            if (wasRunning) {
+                stopped.add(f);
+            }
+        }
+        return stopped;
+    }
+
+    private Integer resolveUserTunnelId(Integer userId, Integer tunnelId, Map<String, Integer> cache) {
+        if (userId == null || tunnelId == null || userTunnelService == null) {
+            return null;
+        }
+        String key = userId + "|" + tunnelId;
+        if (cache.containsKey(key)) {
+            return cache.get(key);
+        }
+        Integer utId = null;
+        try {
+            com.admin.entity.UserTunnel ut = userTunnelService.getOne(
+                    new QueryWrapper<com.admin.entity.UserTunnel>()
+                            .eq("user_id", userId)
+                            .eq("tunnel_id", tunnelId)
+                            .last("limit 1"));
+            if (ut != null) {
+                utId = ut.getId();
+            }
+        } catch (Exception ignored) {
+        }
+        cache.put(key, utId);
+        return utId;
+    }
+
+    /**
+     * 线路级暂停:这里的转发都来自协议/中转,没有 user_tunnel,服务名恒为 _0。
      */
     private List<Forward> pauseForwards(List<Forward> forwards) {
-        // 这一次真从运行(status=1)停下来的,给账号总闸记账用
         List<Forward> stopped = new ArrayList<>();
         for (Forward f : forwards) {
             boolean wasRunning = f.getStatus() != null && f.getStatus() == 1;
@@ -252,15 +371,15 @@ public class CheckExpiryAsync {
             try {
                 Tunnel tunnel = tunnelService.getById(f.getTunnelId());
                 if (tunnel != null) {
-                    // 自动批量停:和老版本一样按 _0 发(入口 + 隧道转发的远端);节点回 not found 就跳过,库里不改
                     String svc = f.getId() + "_" + f.getUserId() + "_0";
                     found = GostDeleteFallback.pauseByOriginalName(svc,
                             n -> GostUtil.PauseService(tunnel.getInNodeId(), n),
                             tunnel.getType() != null && tunnel.getType() == 2 ? n -> GostUtil.PauseRemoteService(tunnel.getOutNodeId(), n) : null);
                 }
             } catch (Exception e) {
-                // 单条失败不能中断整批:节点可能临时离线,下一轮巡检会再试
+                // 单条失败不能中断整批,且不提前把 DB 写成 0,保证下一轮巡检会再试
                 log.warn("暂停转发[{}]失败: {}", f.getId(), e.getMessage());
+                continue;
             }
             if (!found) {
                 AutoPauseSkips.remember(f);

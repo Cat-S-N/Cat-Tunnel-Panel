@@ -1066,12 +1066,22 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             if (inboundMapper != null && inboundService != null) {
                 List<InboundUser> assigned = inboundUserMapper.selectList(
                         new QueryWrapper<InboundUser>().eq("user_id", userId));
-                if (assigned != null) {
+                if (assigned != null && !assigned.isEmpty()) {
+                    java.util.Set<Long> inboundIds = new java.util.LinkedHashSet<>();
                     for (InboundUser iu : assigned) {
                         if (iu != null && iu.getInboundId() != null) {
-                            Inbound in = inboundMapper.selectById(iu.getInboundId());
-                            if (in != null && in.getNodeId() != null) {
-                                affectedNodeIds.add(in.getNodeId());
+                            inboundIds.add(iu.getInboundId());
+                        }
+                    }
+                    if (!inboundIds.isEmpty()) {
+                        List<Inbound> inbounds = inboundIds.size() == 1
+                                ? java.util.Collections.singletonList(inboundMapper.selectById(inboundIds.iterator().next()))
+                                : inboundMapper.selectBatchIds(inboundIds);
+                        if (inbounds != null) {
+                            for (Inbound in : inbounds) {
+                                if (in != null && in.getNodeId() != null) {
+                                    affectedNodeIds.add(in.getNodeId());
+                                }
                             }
                         }
                     }

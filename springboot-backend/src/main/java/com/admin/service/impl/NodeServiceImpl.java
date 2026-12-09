@@ -189,6 +189,12 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
                     .eq(Node::getId, updateNode.getId())
                     .set(Node::getServerIpv6, null));
         }
+        if (result && nodeUpdateDto.getDomain() != null && StrUtil.isBlank(nodeUpdateDto.getDomain())
+                && this.getBaseMapper() != null) {
+            this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Node>()
+                    .eq(Node::getId, updateNode.getId())
+                    .set(Node::getDomain, null));
+        }
 
         // 更新隧道入口ip
         List<Tunnel> inNodeId = tunnelService.list(new QueryWrapper<Tunnel>().eq("in_node_id", updateNode.getId()));
@@ -271,7 +277,8 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
         // 地址去首尾空格:粘贴带出的空格进库后,拼出的分享链接里多一个空格,客户端导不进去
         node.setIp(StrUtil.trim(node.getIp()));
         node.setServerIp(StrUtil.trim(node.getServerIp()));
-        node.setDomain(StrUtil.trim(node.getDomain()));
+        String trimmedDomain = StrUtil.trim(node.getDomain());
+        node.setDomain(StrUtil.isBlank(trimmedDomain) ? null : trimmedDomain);
 
         // 验证端口范围
         validatePortRange(node.getPortSta(), node.getPortEnd());
@@ -333,7 +340,8 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
         node.setName(nodeUpdateDto.getName());
         node.setIp(StrUtil.trim(nodeUpdateDto.getIp()));
         node.setServerIp(StrUtil.trim(nodeUpdateDto.getServerIp()));
-        node.setDomain(StrUtil.trim(nodeUpdateDto.getDomain()));
+        String trimmedDomain = StrUtil.trim(nodeUpdateDto.getDomain());
+        node.setDomain(StrUtil.isBlank(trimmedDomain) ? null : trimmedDomain);
         node.setPortSta(nodeUpdateDto.getPortSta());
         node.setPortEnd(nodeUpdateDto.getPortEnd());
         node.setHttp(nodeUpdateDto.getHttp());

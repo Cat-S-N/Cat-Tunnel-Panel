@@ -40,6 +40,22 @@ public class WebSocketServer extends TextWebSocketHandler {
     // 存储节点ID和对应的WebSocket session映射
     private static final ConcurrentHashMap<Long, WebSocketSession> nodeSessions = new ConcurrentHashMap<>();
 
+    /** 节点重连成功后的异步补偿回调（用于补推离线期间变更过的 sing-box 配置） */
+    private static volatile java.util.function.Consumer<Long> nodeConnectedHook;
+
+    public static void registerNodeConnectedHook(java.util.function.Consumer<Long> hook) {
+        nodeConnectedHook = hook;
+    }
+
+    /** 判断指定节点当前是否持有打开的 WebSocket 会话 */
+    public static boolean isNodeOnline(Long nodeId) {
+        if (nodeId == null) {
+            return false;
+        }
+        WebSocketSession s = nodeSessions.get(nodeId);
+        return s != null && s.isOpen();
+    }
+
     /**
      * nodeId -> 该节点上的 sing-box 是否在运行(节点随系统信息一起上报)。
      *
@@ -645,6 +661,18 @@ public class WebSocketServer extends TextWebSocketHandler {
 
                         // 下发延迟监测目标(异步;老版本节点直接跳过)
                         ProbeService.onNodeConnected(nodeId, version);
+
+                        // 触发离线期间未达成的配置补偿下发(仅对标记为脏的节点异步执行)
+                        java.util.function.Consumer<Long> hook = nodeConnectedHook;
+                        if (hook != null) {
+                            CompletableFuture.runAsync(() -> {
+                                try {
+                                    hook.accept(nodeId);
+                                } catch (Exception hookErr) {
+                                    log.warn("节点 {} 重连补偿同步失败: {}", nodeId, hookErr.getMessage());
+                                }
+                            });
+                        }
                     } else {
                         log.info("节点 {} 状态更新失败", nodeId);
                     }

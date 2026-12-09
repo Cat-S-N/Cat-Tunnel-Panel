@@ -87,7 +87,7 @@ public class CheckGostConfigAsync {
                             if (forward == null) {
                                 log.info("删除孤立的服务: {} (节点: {})", service.getName(), node.getId());
                                 GostDto gostDto = GostUtil.DeleteService(node.getId(), forwardId + "_" + userId + "_" + userTunnelId);
-                                System.out.println(gostDto);
+                                log.debug("删除孤立服务响应: {}", gostDto != null ? gostDto.getMsg() : null);
                             }
                         }
 
@@ -181,12 +181,16 @@ public class CheckGostConfigAsync {
         List<Tunnel> tunnelList = tunnelService.list(new QueryWrapper<Tunnel>().eq("in_node_id", node.getId()));
         if (tunnelList == null || tunnelList.isEmpty()) return;
         safeExecute(() -> {
-            StringBuilder tunnelIds = new StringBuilder();
+            List<Long> tunnelIds = new ArrayList<>();
             for (Tunnel tunnel : tunnelList) {
-                tunnelIds.append(tunnel.getId()).append(",");
+                if (tunnel.getId() != null) {
+                    tunnelIds.add(tunnel.getId());
+                }
             }
-            String ids = tunnelIds.deleteCharAt(tunnelIds.length() - 1).toString();
-            List<SpeedLimit> speedLimits = speedLimitService.list(new QueryWrapper<SpeedLimit>().in("tunnel_id", ids));
+            if (tunnelIds.isEmpty()) {
+                return;
+            }
+            List<SpeedLimit> speedLimits = speedLimitService.list(new QueryWrapper<SpeedLimit>().in("tunnel_id", tunnelIds));
             if (speedLimits != null && !speedLimits.isEmpty()) {
                 List<ConfigItem> limiters = gostConfig.getLimiters();
                 List<Long> limiters_ids = new ArrayList<>();
@@ -201,7 +205,7 @@ public class CheckGostConfigAsync {
                 }
                 List<Long> diff = new ArrayList<>(speedLimits_ids);
                 diff.removeAll(limiters_ids);
-                System.out.println(diff);
+                log.debug("节点 {} 待补推限流器: {}", node.getId(), diff);
                 if (!diff.isEmpty()) {
 
                     for (Long speed_id : diff) {

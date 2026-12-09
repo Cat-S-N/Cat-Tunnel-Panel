@@ -91,4 +91,9 @@ public interface InboundService extends IService<Inbound> {
 
     /** 查询某节点线路（nodeId × landingId）下所有已分配的用户、订阅链接与 SOCKS5 信息 */
     R getNodeUsers(Long nodeId, Long landingId);
+
+    /** 对账并补推此前因节点离线/超时而未成功下发 sing-box 配置的在线节点 */
+    default int reconcileDirtySingboxNodes() {
+        return 0;
+    }
 }

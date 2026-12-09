@@ -309,13 +309,18 @@ export default function InboundPage() {
       if (res.code === 0) {
         {
           const a = res.data?.assigned ?? 0, u = res.data?.updated ?? 0;
-          toast.success(
-            a > 0
-              ? `已分配 ${a} 个协议` + (u ? `,更新 ${u} 个` : "") + " · 订阅链接去「用户管理」拿"
-              : u > 0
-              ? `已更新这条线路的限速/到期/流量(${u} 个协议)`
-              : "配额和到期已更新"
-          );
+          const warnMsg = res.data?.firstError;
+          if (warnMsg) {
+            toast.error(`已保存分配，但节点同步告警：${warnMsg}`);
+          } else {
+            toast.success(
+              a > 0
+                ? `已分配 ${a} 个协议` + (u ? `,更新 ${u} 个` : "") + " · 订阅链接去「用户管理」拿"
+                : u > 0
+                ? `已更新这条线路的限速/到期/流量(${u} 个协议)`
+                : "配额和到期已更新"
+            );
+          }
         }
         setAssignOpen(false);
         loadAll(false);

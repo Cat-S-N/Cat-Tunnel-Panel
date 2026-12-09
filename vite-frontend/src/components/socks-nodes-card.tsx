@@ -25,6 +25,14 @@ export interface SocksNodeItem {
   lineStatus?: number;
 }
 
+export function formatProxyHostPort(host: string, port: number): string {
+  const h = (host || "").trim();
+  if (h.includes(":") && !h.startsWith("[")) {
+    return `[${h}]:${port}`;
+  }
+  return `${h}:${port}`;
+}
+
 /**
  * SOCKS5 代理单独展示区（不加入通用订阅与 Clash 订阅）。
  * 提供 IP:端口:账号:密码 与 socks5:// 链接复制、一键连通性测试、重置密码及收回。
@@ -115,7 +123,7 @@ export function SocksNodesSection({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-default-600">
                 <div className="truncate">
                   <span className="text-default-400">地址: </span>
-                  <span className="font-mono">{item.host}:{item.port}</span>
+                  <span className="font-mono">{formatProxyHostPort(item.host, item.port)}</span>
                 </div>
                 <div className="truncate">
                   <span className="text-default-400">账号: </span>

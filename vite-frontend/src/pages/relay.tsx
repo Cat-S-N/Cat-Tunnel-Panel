@@ -68,6 +68,7 @@ export default function RelayPage() {
   // 「我自己用」:一键把这条中转开给当前管理员自己,完事直接弹订阅链接
   const [selfLoading, setSelfLoading] = useState<string | null>(null);
   const [selfSubUrl, setSelfSubUrl] = useState<string>("");
+  const [selfClashUrl, setSelfClashUrl] = useState<string>("");
   const [selfSocksNodes, setSelfSocksNodes] = useState<SocksNodeItem[]>([]);
   // 中转这边更容易混:同一台前置机可能有好几条落地,弹出来的链接域名部分还都一样
   const [selfLineName, setSelfLineName] = useState<string>("");
@@ -103,6 +104,7 @@ export default function RelayPage() {
         // 设了「订阅地址(给车友的)」就用它开头,没设 = 网页地址(和以前一样)
         const [sb, myRes] = await Promise.all([getSubBase(), getMyLines().catch(() => null)]);
         setSelfSubUrl(`${sb}/api/v1/open_api/sub?token=${res.data.subToken}`);
+        setSelfClashUrl(`${sb}/api/v1/open_api/clash?token=${res.data.subToken}`);
         const allSocks: SocksNodeItem[] = myRes?.code === 0 && Array.isArray(myRes.data?.socksNodes)
           ? myRes.data.socksNodes
           : [];
@@ -316,13 +318,18 @@ export default function RelayPage() {
       if (res.code === 0) {
         {
           const a = res.data?.assigned ?? 0, u = res.data?.updated ?? 0;
-          toast.success(
-            a > 0
-              ? `已分配 ${a} 个协议` + (u ? `,更新 ${u} 个` : "") + " · 订阅去「用户管理」拿"
-              : u > 0
-              ? `已更新这条中转的限速/到期/流量(${u} 个协议)`
-              : "配额和到期已更新"
-          );
+          const warnMsg = res.data?.firstError;
+          if (warnMsg) {
+            toast.error(`已保存分配，但节点同步告警：${warnMsg}`);
+          } else {
+            toast.success(
+              a > 0
+                ? `已分配 ${a} 个协议` + (u ? `,更新 ${u} 个` : "") + " · 订阅去「用户管理」拿"
+                : u > 0
+                ? `已更新这条中转的限速/到期/流量(${u} 个协议)`
+                : "配额和到期已更新"
+            );
+          }
         }
         setAssignOpen(false);
         loadAll();
@@ -647,8 +654,20 @@ export default function RelayPage() {
             <SubQr url={selfSubUrl} />
             {selfSocksNodes.length > 0 && <SocksNodesSection nodes={selfSocksNodes} />}
           </ModalBody>
-          <ModalFooter>
+          <ModalFooter className="flex-wrap gap-2">
             <Button variant="light" onPress={() => setSelfOpen(false)}>关闭</Button>
+            {selfClashUrl && (
+              <Button
+                variant="flat"
+                onPress={async () => {
+                  (await copyTextToClipboard(selfClashUrl))
+                    ? toast.success("已复制 Clash / Mihomo 订阅链接")
+                    : toast.error("复制失败,请手动复制");
+                }}
+              >
+                复制 Clash / Mihomo 版
+              </Button>
+            )}
             <Button
               color="primary"
               onPress={async () => {

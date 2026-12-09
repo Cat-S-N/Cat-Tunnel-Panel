@@ -87,12 +87,12 @@ public class SingboxUtil {
         } catch (Exception e) {
             frag = "";
         }
-        return "vless://" + uuid + "@" + uriHost(serverIp) + ":" + port
+        return "vless://" + encodeUriComponent(uuid) + "@" + uriHost(serverIp) + ":" + port
                 + "?encryption=none&flow=xtls-rprx-vision&security=reality"
-                + "&sni=" + (sni == null ? "" : sni)
+                + "&sni=" + encodeUriComponent(sni)
                 + "&fp=chrome"
-                + "&pbk=" + (publicKey == null ? "" : publicKey)
-                + "&sid=" + (shortId == null ? "" : shortId)
+                + "&pbk=" + encodeUriComponent(publicKey)
+                + "&sid=" + encodeUriComponent(shortId)
                 + "&type=tcp#" + frag;
     }
 
@@ -110,6 +110,7 @@ public class SingboxUtil {
         JSONArray outbounds = new JSONArray();
         JSONArray routeRules = new JSONArray();
         java.util.Set<Long> addedLandings = new java.util.HashSet<>();
+        java.util.Set<Integer> usedListenPorts = new java.util.HashSet<>();
 
         JSONObject direct = new JSONObject();
         direct.put("type", "direct");
@@ -118,25 +119,37 @@ public class SingboxUtil {
 
         if (inbounds != null) {
             for (Inbound in : inbounds) {
-                if (in.getStatus() != null && in.getStatus() == 0) {
+                if (in == null || (in.getStatus() != null && in.getStatus() == 0)) {
                     continue; // 停用的入站不下发
+                }
+                Integer lp = in.getListenPort();
+                if (lp == null || lp < 1 || lp > 65535 || !usedListenPorts.add(lp)) {
+                    continue; // 越界或同机撞口的脏记录跳过,避免拖垮整机 sing-box
+                }
+                Long lid = in.getLandingId();
+                JSONObject parsedLanding = null;
+                if (lid != null) {
+                    String obJson = landingOutbounds != null ? landingOutbounds.get(lid) : null;
+                    parsedLanding = parseLandingOutbound(obJson);
+                    if (parsedLanding == null) {
+                        // 中转入站缺少合法落地出站时严禁静默落入 final=direct 直连出网
+                        continue;
+                    }
                 }
                 List<InboundUser> users = usersByInbound != null ? usersByInbound.get(in.getId()) : null;
                 JSONObject inboundJson = buildInbound(in, users);
                 if (inboundJson == null) {
+                    usedListenPorts.remove(lp);
                     continue;
                 }
                 inboundArr.add(inboundJson);
 
                 // 中转:该入站有落地 → 加落地出站(去重)+ 路由(该入站 tag → 落地出站)
-                Long lid = in.getLandingId();
-                String obJson = (lid != null && landingOutbounds != null) ? landingOutbounds.get(lid) : null;
-                if (lid != null && obJson != null && !obJson.isEmpty()) {
+                if (lid != null && parsedLanding != null) {
                     String tag = "landing-" + lid;
                     if (addedLandings.add(lid)) {
-                        JSONObject ob = JSON.parseObject(obJson);
-                        ob.put("tag", tag);
-                        outbounds.add(ob);
+                        parsedLanding.put("tag", tag);
+                        outbounds.add(parsedLanding);
                     }
                     JSONObject rule = new JSONObject();
                     JSONArray inTags = new JSONArray();
@@ -225,6 +238,28 @@ public class SingboxUtil {
         }
     }
 
+    private static JSONObject parseLandingOutbound(String obJson) {
+        if (obJson == null || obJson.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            JSONObject obj = JSON.parseObject(obJson);
+            return (obj == null || obj.isEmpty()) ? null : obj;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 剥除首尾空白与外层方括号，供 VMess JSON(add) / Clash YAML(server) 使用裸地址 */
+    public static String bareHost(String host) {
+        if (host == null) return null;
+        String h = host.trim();
+        while (h.startsWith("[") && h.endsWith("]") && h.length() > 2) {
+            h = h.substring(1, h.length() - 1).trim();
+        }
+        return h;
+    }
+
     /**
      * 分享链接里的主机名:IPv6 字面量要包方括号(vless://uuid@[2001:db8::1]:443),
      * 否则客户端把最后一段冒号当端口,解析成错的地址。IPv4 / 域名原样返回 —— 老链接一个字都不变。
@@ -233,8 +268,12 @@ public class SingboxUtil {
     public static String uriHost(String host) {
         if (host == null) return null;
         String h = host.trim();
-        if (h.indexOf(':') >= 0 && !h.startsWith("[")) return "[" + h + "]";
-        return host;
+        if (h.startsWith("[") && h.endsWith("]") && h.length() > 2) {
+            String inner = bareHost(h);
+            return inner.equals(h.substring(1, h.length() - 1)) ? h : "[" + inner + "]";
+        }
+        if (h.indexOf(':') >= 0) return "[" + bareHost(h) + "]";
+        return h;
     }
 
     /** 节点地址是不是 IPv6 字面量(含冒号、或已带方括号)。域名 / IPv4 都是 false */
@@ -250,6 +289,46 @@ public class SingboxUtil {
         } catch (Exception e) {
             return "";
         }
+    }
+
+    /**
+     * RFC 3986 URI 组件百分号编码（用于 userinfo 与 query 参数值）：
+     * 保留非保留字符 [A-Za-z0-9._~-] 原样不变，将空格编码为 %20，并转义 @ : # ? & + / = % 等分隔符。
+     */
+    public static String encodeUriComponent(String s) {
+        if (s == null || s.isEmpty()) {
+            return "";
+        }
+        boolean allSafe = true;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (!isUnreservedUriChar(c)) {
+                allSafe = false;
+                break;
+            }
+        }
+        if (allSafe) {
+            return s;
+        }
+        byte[] bytes = s.getBytes(StandardCharsets.UTF_8);
+        StringBuilder sb = new StringBuilder(bytes.length + 16);
+        final char[] hex = "0123456789ABCDEF".toCharArray();
+        for (byte b : bytes) {
+            int u = b & 0xFF;
+            if (u < 0x80 && isUnreservedUriChar((char) u)) {
+                sb.append((char) u);
+            } else {
+                sb.append('%').append(hex[u >>> 4]).append(hex[u & 0x0F]);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static boolean isUnreservedUriChar(char c) {
+        return (c >= 'A' && c <= 'Z')
+                || (c >= 'a' && c <= 'z')
+                || (c >= '0' && c <= '9')
+                || c == '-' || c == '.' || c == '_' || c == '~';
     }
 
     /** VLESS + Reality 入站(无域名);listen 一律 127.0.0.1,公网口交给 gost 限速 */
@@ -380,7 +459,7 @@ public class SingboxUtil {
         JSONObject v = new JSONObject();
         v.put("v", "2");
         v.put("ps", remark == null ? "" : remark);
-        v.put("add", serverIp);
+        v.put("add", bareHost(serverIp));
         v.put("port", String.valueOf(port));
         v.put("id", uuid);
         v.put("aid", "0");
@@ -399,12 +478,12 @@ public class SingboxUtil {
     /** Trojan + Reality 客户端链接 */
     public static String buildTrojanRealityLink(String password, String serverIp, Integer port,
                                                 String sni, String publicKey, String shortId, String remark) {
-        return "trojan://" + password + "@" + uriHost(serverIp) + ":" + port
+        return "trojan://" + encodeUriComponent(password) + "@" + uriHost(serverIp) + ":" + port
                 + "?security=reality"
-                + "&sni=" + (sni == null ? "" : sni)
+                + "&sni=" + encodeUriComponent(sni)
                 + "&fp=chrome"
-                + "&pbk=" + (publicKey == null ? "" : publicKey)
-                + "&sid=" + (shortId == null ? "" : shortId)
+                + "&pbk=" + encodeUriComponent(publicKey)
+                + "&sid=" + encodeUriComponent(shortId)
                 + "&type=tcp#" + urlEncode(remark);
     }
 
@@ -497,21 +576,21 @@ public class SingboxUtil {
 
     /** Hysteria2 客户端链接 */
     public static String buildHysteria2Link(String password, String serverIp, Integer port, String sni, String remark) {
-        return "hysteria2://" + password + "@" + uriHost(serverIp) + ":" + port
-                + "?sni=" + (sni == null ? "" : sni) + "&insecure=1#" + urlEncode(remark);
+        return "hysteria2://" + encodeUriComponent(password) + "@" + uriHost(serverIp) + ":" + port
+                + "?sni=" + encodeUriComponent(sni) + "&insecure=1#" + urlEncode(remark);
     }
 
     /** TUIC 客户端链接 */
     public static String buildTuicLink(String uuid, String password, String serverIp, Integer port, String sni, String remark) {
-        return "tuic://" + uuid + ":" + password + "@" + uriHost(serverIp) + ":" + port
-                + "?congestion_control=bbr&alpn=h3&sni=" + (sni == null ? "" : sni)
+        return "tuic://" + encodeUriComponent(uuid) + ":" + encodeUriComponent(password) + "@" + uriHost(serverIp) + ":" + port
+                + "?congestion_control=bbr&alpn=h3&sni=" + encodeUriComponent(sni)
                 + "&allow_insecure=1#" + urlEncode(remark);
     }
 
     /** AnyTLS 客户端链接 */
     public static String buildAnyTlsLink(String password, String serverIp, Integer port, String sni, String remark) {
-        return "anytls://" + password + "@" + uriHost(serverIp) + ":" + port
-                + "?insecure=1&sni=" + (sni == null ? "" : sni) + "#" + urlEncode(remark);
+        return "anytls://" + encodeUriComponent(password) + "@" + uriHost(serverIp) + ":" + port
+                + "?insecure=1&sni=" + encodeUriComponent(sni) + "#" + urlEncode(remark);
     }
 
     /**
@@ -559,7 +638,7 @@ public class SingboxUtil {
     /** 生成 SOCKS5 客户端分享链接（socks5://username:password@ip:port#remark） */
     public static String buildSocksLink(String uuid, String password, String serverIp, Integer port, String remark) {
         String user = socksUsername(uuid);
-        return "socks5://" + urlEncode(user) + ":" + urlEncode(password) + "@" + uriHost(serverIp) + ":" + port
+        return "socks5://" + encodeUriComponent(user) + ":" + encodeUriComponent(password) + "@" + uriHost(serverIp) + ":" + port
                 + "#" + urlEncode(remark);
     }
 
@@ -599,7 +678,7 @@ public class SingboxUtil {
     public static String buildHttpLink(String scheme, String uuid, String password, String serverIp, Integer port, String remark) {
         String s = "https".equalsIgnoreCase(scheme) ? "https" : "http";
         String user = socksUsername(uuid);
-        return s + "://" + urlEncode(user) + ":" + urlEncode(password) + "@" + uriHost(serverIp) + ":" + port
+        return s + "://" + encodeUriComponent(user) + ":" + encodeUriComponent(password) + "@" + uriHost(serverIp) + ":" + port
                 + "#" + urlEncode(remark);
     }
 }

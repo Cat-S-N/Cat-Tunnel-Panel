@@ -150,6 +150,8 @@ public class SpeedLimitServiceImpl extends ServiceImpl<SpeedLimitMapper, SpeedLi
             return R.err(ERROR_SPEED_LIMIT_NOT_FOUND);
         }
 
+        Long oldTunnelId = speedLimit.getTunnelId();
+
         // 2. 隧道可选:填了才验证 + 更新该隧道节点的限速器;协议限速规则(无隧道)只改 DB
         TunnelValidationResult tunnelValidation = null;
         if (speedLimitUpdateDto.getTunnelId() != null) {
@@ -161,17 +163,37 @@ public class SpeedLimitServiceImpl extends ServiceImpl<SpeedLimitMapper, SpeedLi
 
         // 3. 更新限速规则数据
         updateSpeedLimitEntity(speedLimitUpdateDto, speedLimit);
+        if (speedLimitUpdateDto.getTunnelId() == null) {
+            speedLimit.setTunnelName(null);
+        }
 
-        // 4. 有隧道才推到该隧道节点;无隧道的协议限速规则,已分配节点上的限速器下次分配时会被 UpdateLimiters 刷新
+        // 4. 有隧道才推到该隧道节点;若从旧隧道切换或解绑,顺手清理旧隧道入口机上的残留限速器
         if (tunnelValidation != null) {
             R gostResult = updateGostLimiter(speedLimit, tunnelValidation.getTunnel());
             if (gostResult.getCode() != 0) {
                 return gostResult;
             }
         }
+        if (oldTunnelId != null && !Objects.equals(oldTunnelId, speedLimitUpdateDto.getTunnelId())) {
+            try {
+                Tunnel oldTunnel = tunnelService.getById(oldTunnelId);
+                if (oldTunnel != null && (tunnelValidation == null
+                        || !Objects.equals(oldTunnel.getInNodeId(), tunnelValidation.getTunnel().getInNodeId()))) {
+                    deleteGostLimiter(speedLimit.getId(), oldTunnel);
+                }
+            } catch (Exception ignored) {
+            }
+        }
 
-        // 5. 保存更新
+        // 5. 保存更新（解绑隧道时显式将 tunnel_id / tunnel_name 置为 NULL，避免下次编辑报名称与ID不匹配）
         boolean result = this.updateById(speedLimit);
+        if (result && oldTunnelId != null && speedLimitUpdateDto.getTunnelId() == null
+                && this.getBaseMapper() != null) {
+            this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SpeedLimit>()
+                    .eq(SpeedLimit::getId, speedLimit.getId())
+                    .set(SpeedLimit::getTunnelId, null)
+                    .set(SpeedLimit::getTunnelName, null));
+        }
         return result ? R.ok(SUCCESS_UPDATE_MSG) : R.err(ERROR_UPDATE_MSG);
     }
 
