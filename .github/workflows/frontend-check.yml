@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "vite-frontend/**"
+      - "tools/**"
       - ".github/workflows/frontend-check.yml"
       - ".github/workflows/docker-build.yml"
 
@@ -40,3 +41,6 @@ jobs:
       - name: Build frontend
         working-directory: ./vite-frontend
         run: npm run build
+
+      - name: Test paired image manifest fixtures
+        run: python3 -m unittest discover -s tools -p 'test_*image_manifest.py' -v
