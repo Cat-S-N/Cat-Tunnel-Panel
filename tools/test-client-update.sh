@@ -93,8 +93,10 @@ for i in $(seq 1 60); do
   if curl -fsS http://127.0.0.1:26365/flow/test >/dev/null 2>&1; then break; fi
   sleep 2
 done
-curl -fsS http://127.0.0.1:26365/flow/test | grep -qi test
-curl -fsS http://127.0.0.1:26366/ | grep -qi '<html'
+backend_health=$(curl -fsS http://127.0.0.1:26365/flow/test)
+[[ "$backend_health" == *[Tt][Ee][Ss][Tt]* ]]
+frontend_html=$(curl -fsS http://127.0.0.1:26366/)
+[[ "$frontend_html" == *'<html'* || "$frontend_html" == *'<HTML'* ]]
 login=$(curl -fsS -H 'Content-Type: application/json' -d '{"username":"admin_user","password":"admin_user"}' http://127.0.0.1:26365/api/v1/user/login)
 echo "$login" | jq -e '.code == 0' >/dev/null
 subscription=$(curl -fsS http://127.0.0.1:26365/api/v1/open_api/sub?token=synthetic-sub-token-1234567890)
@@ -115,7 +117,7 @@ assert_old_pair_healthy(){
   echo "$login" | jq -e '.code == 0' >/dev/null
   restored_sub=$(curl -fsS http://127.0.0.1:26365/api/v1/open_api/sub?token=synthetic-sub-token-1234567890)
   [[ -n "$restored_sub" ]]
-  echo "$restored_sub" | base64 -d | grep -q 'vless://'
+  [[ $(echo "$restored_sub" | base64 -d) == *'vless://'* ]]
 }
 
 docker compose -p "$NAME" -f docker-compose.yml --env-file .env up -d registry
