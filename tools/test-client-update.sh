@@ -144,6 +144,7 @@ broken_digest=${broken_ref##*@}
 # Test-only helper copy: retain production validation and switch logic; redirect
 # only repository constants to the disposable job registry.
 cp "$ROOT/tools/safe-panel-update.sh" "$TMP/panel/safe-panel-update-test.sh"
+chmod 700 "$TMP/panel/safe-panel-update-test.sh"
 sed -i 's#ghcr.io/cat-s-n/springboot-backend#localhost:25000/tms/backend#g; s#ghcr.io/cat-s-n/vite-frontend#localhost:25000/tms/frontend#g' "$TMP/panel/safe-panel-update-test.sh"
 export TMS_HELPER_UNDER_TEST="$TMP/panel/safe-panel-update-test.sh"
 write_manifest(){
