@@ -46,6 +46,9 @@ services:
     container_name: vite-frontend
     ports: ["26366:80"]
     depends_on: [backend]
+  registry:
+    image: registry:2
+    ports: ["25000:5000"]
 volumes:
   mysql_data:
     name: $NAME-mysql
@@ -100,8 +103,89 @@ echo "$subscription" | base64 -d | grep -q "vless://"
 db_before=$(docker inspect -f '{{.Id}}' gost-mysql)
 backend_before=$(docker inspect -f '{{.Id}}' springboot-backend)
 frontend_before=$(docker inspect -f '{{.Id}}' vite-frontend)
-if "$ROOT/tools/safe-panel-update.sh" >/dev/null 2>&1; then echo 'expected manifest failure'; exit 1; fi
-[[ $(docker inspect -f '{{.Id}}' gost-mysql) == "$db_before" ]]
+backend_image_before=$(docker inspect -f '{{.Image}}' springboot-backend)
+frontend_image_before=$(docker inspect -f '{{.Image}}' vite-frontend)
+assert_old_pair_healthy(){
+  [[ $(docker inspect -f '{{.Id}}' gost-mysql) == "$db_before" ]]
+  [[ $(docker inspect -f '{{.Image}}' springboot-backend) == "$backend_image_before" ]]
+  [[ $(docker inspect -f '{{.Image}}' vite-frontend) == "$frontend_image_before" ]]
+  curl -fsS http://127.0.0.1:26365/flow/test >/dev/null
+  local login restored_sub
+  login=$(curl -fsS -H 'Content-Type: application/json' -d '{"username":"admin_user","password":"admin_user"}' http://127.0.0.1:26365/api/v1/user/login)
+  echo "$login" | jq -e '.code == 0' >/dev/null
+  restored_sub=$(curl -fsS http://127.0.0.1:26365/api/v1/open_api/sub?token=synthetic-sub-token-1234567890)
+  [[ -n "$restored_sub" ]]
+  echo "$restored_sub" | base64 -d | grep -q 'vless://'
+}
+
+docker compose -p "$NAME" -f docker-compose.yml --env-file .env up -d registry
+for i in $(seq 1 30); do curl -fsS http://127.0.0.1:25000/v2/ >/dev/null && break; sleep 1; done
+docker tag ghcr.io/cat-s-n/springboot-backend:latest localhost:25000/tms/backend:old
+docker tag ghcr.io/cat-s-n/vite-frontend:latest localhost:25000/tms/frontend:old
+docker push localhost:25000/tms/backend:old
+docker push localhost:25000/tms/frontend:old
+backend_ref=$(docker image inspect -f '{{index .RepoDigests 0}}' ghcr.io/cat-s-n/springboot-backend:latest)
+frontend_ref=$(docker image inspect -f '{{index .RepoDigests 0}}' ghcr.io/cat-s-n/vite-frontend:latest)
+backend_digest=${backend_ref##*@}
+frontend_digest=${frontend_ref##*@}
+[[ "$backend_digest" =~ ^sha256:[a-f0-9]{64}$ && "$frontend_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+cat > "$TMP/panel/Dockerfile.failed-backend" <<'DOCKERFILE'
+FROM localhost:25000/tms/backend:old
+ENTRYPOINT ["/bin/sh", "-c", "exit 42"]
+DOCKERFILE
+docker build -f "$TMP/panel/Dockerfile.failed-backend" -t localhost:25000/tms/backend:failed "$TMP/panel"
+docker push localhost:25000/tms/backend:failed
+broken_ref=$(docker image inspect -f '{{index .RepoDigests 0}}' localhost:25000/tms/backend:failed)
+broken_digest=${broken_ref##*@}
+[[ "$broken_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+
+# Test-only helper copy: retain production validation and switch logic; redirect
+# only repository constants to the disposable job registry.
+cp "$ROOT/tools/safe-panel-update.sh" "$TMP/panel/safe-panel-update-test.sh"
+sed -i 's#ghcr.io/cat-s-n/springboot-backend#localhost:25000/tms/backend#g; s#ghcr.io/cat-s-n/vite-frontend#localhost:25000/tms/frontend#g' "$TMP/panel/safe-panel-update-test.sh"
+export TMS_HELPER_UNDER_TEST="$TMP/panel/safe-panel-update-test.sh"
+write_manifest(){
+  jq -n --arg commit "$(git -C "$ROOT" rev-parse HEAD)" --arg backend "$1" --arg frontend "$2" \
+    '{schemaVersion:1,sourceCommit:$commit,platforms:["linux/amd64","linux/arm64"],images:{backend:{repository:"localhost:25000/tms/backend",digest:$backend,reference:("localhost:25000/tms/backend@"+$backend)},frontend:{repository:"localhost:25000/tms/frontend",digest:$frontend,reference:("localhost:25000/tms/frontend@"+$frontend)}}}' > "$TMP/panel/stable.json"
+  export TMS_MANIFEST_URL="file://$TMP/panel/stable.json"
+}
+
+write_manifest "$backend_digest" "sha256:$(printf '0%.0s' {1..64})"
+if "$TMS_HELPER_UNDER_TEST" >"$TMP/pull-failure.log" 2>&1; then echo 'expected paired pull failure'; exit 1; fi
+assert_old_pair_healthy
 [[ $(docker inspect -f '{{.Id}}' springboot-backend) == "$backend_before" ]]
 [[ $(docker inspect -f '{{.Id}}' vite-frontend) == "$frontend_before" ]]
-echo 'isolated Docker Compose: MySQL 5.7, synthetic login/subscription fixture, manifest failure preserved all container IDs'
+echo 'PASS: digest pre-pull failure preserved old app IDs, DB identity, login and non-empty subscription'
+
+write_manifest "$broken_digest" "$frontend_digest"
+if "$TMS_HELPER_UNDER_TEST" >"$TMP/backend-failure.log" 2>&1; then echo 'expected candidate backend readiness failure'; exit 1; fi
+grep -q 'Container springboot-backend Started' "$TMP/backend-failure.log"
+grep -q 'restoring recorded app images' "$TMP/backend-failure.log"
+assert_old_pair_healthy
+[[ ! -e "$TMS_UPDATE_STATE_DIR/rollback.env" ]]
+echo 'PASS: failed candidate backend restored exact old app image IDs; DB, login and subscription verified'
+
+backend_tag="local/cat-tunnel-panel-backend:rollback-interrupted-$NAME"
+frontend_tag="local/cat-tunnel-panel-frontend:rollback-interrupted-$NAME"
+docker image tag "$backend_image_before" "$backend_tag"
+docker image tag "$frontend_image_before" "$frontend_tag"
+mkdir -p "$TMS_UPDATE_STATE_DIR"
+cat > "$TMS_UPDATE_STATE_DIR/rollback.env" <<EOF
+source_commit=$(git -C "$ROOT" rev-parse HEAD)
+backend_image=$backend_image_before
+frontend_image=$frontend_image_before
+backend_tag=$backend_tag
+frontend_tag=$frontend_tag
+database_container_id=$db_before
+EOF
+docker compose -p "$NAME" -f docker-compose.yml --env-file .env stop backend
+"$TMS_HELPER_UNDER_TEST" >"$TMP/interrupted-recovery.log" 2>&1 || { cat "$TMP/interrupted-recovery.log" >&2; exit 1; }
+grep -q 'Previous app images restored' "$TMP/interrupted-recovery.log"
+assert_old_pair_healthy
+[[ ! -e "$TMS_UPDATE_STATE_DIR/rollback.env" ]]
+echo 'PASS: interrupted transaction recovered old pair before retry'
+
+export TMS_MANIFEST_URL=https://example.invalid/no-manifest
+if "$ROOT/tools/safe-panel-update.sh" >/dev/null 2>&1; then echo 'expected manifest failure'; exit 1; fi
+assert_old_pair_healthy
+echo 'PASS: unavailable stable manifest preserved original services'
