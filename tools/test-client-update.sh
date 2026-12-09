@@ -6,6 +6,7 @@ TMP=$(mktemp -d)
 NAME="tms-client-test-$$"
 cleanup(){
   if [[ -f "$TMP/panel/docker-compose.yml" ]]; then $DOCKER_COMPOSE -p "$NAME" -f "$TMP/panel/docker-compose.yml" --env-file "$TMP/panel/.env" down -v --remove-orphans >/dev/null 2>&1 || true; fi
+  if [[ -d "$TMP/panel" ]]; then docker image rm localhost:25000/tms/backend:old localhost:25000/tms/backend:failed localhost:25000/tms/frontend:old >/dev/null 2>&1 || true; fi
   if [[ -n "${KEEP_TEST_DIR:-}" ]]; then rm -rf "$KEEP_TEST_DIR"; fi
   rm -rf "$TMP"
 }
@@ -93,6 +94,12 @@ for i in $(seq 1 60); do
   if curl -fsS http://127.0.0.1:26365/flow/test >/dev/null 2>&1; then break; fi
   sleep 2
 done
+docker compose -p "$NAME" -f docker-compose.yml --env-file .env up -d registry
+for i in $(seq 1 30); do curl -fsS http://127.0.0.1:25000/v2/ >/dev/null && break; sleep 1; done
+docker tag ghcr.io/cat-s-n/springboot-backend:latest localhost:25000/tms/backend:old
+docker tag ghcr.io/cat-s-n/vite-frontend:latest localhost:25000/tms/frontend:old
+docker push localhost:25000/tms/backend:old
+docker push localhost:25000/tms/frontend:old
 backend_health=$(curl -fsS http://127.0.0.1:26365/flow/test)
 [[ "$backend_health" == *[Tt][Ee][Ss][Tt]* ]]
 frontend_html=$(curl -fsS http://127.0.0.1:26366/)
@@ -107,6 +114,11 @@ backend_before=$(docker inspect -f '{{.Id}}' springboot-backend)
 frontend_before=$(docker inspect -f '{{.Id}}' vite-frontend)
 backend_image_before=$(docker inspect -f '{{.Image}}' springboot-backend)
 frontend_image_before=$(docker inspect -f '{{.Image}}' vite-frontend)
+backend_ref=$(docker image inspect -f '{{index .RepoDigests 0}}' localhost:25000/tms/backend:old)
+frontend_ref=$(docker image inspect -f '{{index .RepoDigests 0}}' localhost:25000/tms/frontend:old)
+backend_digest=${backend_ref##*@}
+frontend_digest=${frontend_ref##*@}
+[[ "$backend_digest" =~ ^sha256:[a-f0-9]{64}$ && "$frontend_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
 assert_old_pair_healthy(){
   [[ $(docker inspect -f '{{.Id}}' gost-mysql) == "$db_before" ]]
   [[ $(docker inspect -f '{{.Image}}' springboot-backend) == "$backend_image_before" ]]
@@ -120,17 +132,6 @@ assert_old_pair_healthy(){
   [[ $(echo "$restored_sub" | base64 -d) == *'vless://'* ]]
 }
 
-docker compose -p "$NAME" -f docker-compose.yml --env-file .env up -d registry
-for i in $(seq 1 30); do curl -fsS http://127.0.0.1:25000/v2/ >/dev/null && break; sleep 1; done
-docker tag ghcr.io/cat-s-n/springboot-backend:latest localhost:25000/tms/backend:old
-docker tag ghcr.io/cat-s-n/vite-frontend:latest localhost:25000/tms/frontend:old
-docker push localhost:25000/tms/backend:old
-docker push localhost:25000/tms/frontend:old
-backend_ref=$(docker image inspect -f '{{index .RepoDigests 0}}' ghcr.io/cat-s-n/springboot-backend:latest)
-frontend_ref=$(docker image inspect -f '{{index .RepoDigests 0}}' ghcr.io/cat-s-n/vite-frontend:latest)
-backend_digest=${backend_ref##*@}
-frontend_digest=${frontend_ref##*@}
-[[ "$backend_digest" =~ ^sha256:[a-f0-9]{64}$ && "$frontend_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
 cat > "$TMP/panel/Dockerfile.failed-backend" <<'DOCKERFILE'
 FROM localhost:25000/tms/backend:old
 ENTRYPOINT ["/bin/sh", "-c", "exit 42"]
