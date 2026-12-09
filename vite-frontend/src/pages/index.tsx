@@ -14,7 +14,6 @@ import DefaultLayout from "@/layouts/default";
 import { login, LoginData, register, RegisterData, checkCaptcha, getConfigByName } from "@/api";
 import { evaluatePasswordStrength } from "@/utils/password";
 import "@/utils/tac.css";
-import "@/utils/tac.min.js";
 import bgImage from "@/images/bg.jpg";
 
 
@@ -202,6 +201,11 @@ export default function IndexPage() {
 
   // 初始化验证码
   const initCaptcha = async () => {
+    if (!window.TAC) {
+      // @ts-expect-error Vite bundles this local JavaScript file as a lazy module.
+      await import("@/utils/tac.min.js");
+    }
+
     if (!window.TAC || !captchaContainerRef.current) {
       return;
     }
