@@ -2009,6 +2009,14 @@ export default function UserPage() {
               const isRelay = ln.type === 'relay';
               return (
                 <div key={idx} className="tms-subpanel border border-default-200 rounded-lg p-3 space-y-2">
+                  <div className="rounded-lg border border-default-200 p-3 text-sm" role="status">
+                    <div className="font-semibold">{ln.includedByAggregate === false ? '未纳入聚合订阅' : '符合聚合订阅纳入条件'}</div>
+                    {ln.includedByAggregate === false && <div className="mt-1 text-default-600">
+                      {ln.excludeReason === 'account_expired' ? '账号已到期。' : ln.excludeReason === 'account_disabled' ? '账号已停用。' : ln.excludeReason === 'account_quota' ? '账号总流量已用完。' : ln.excludeReason === 'line_expired' ? '线路已到期。' : ln.excludeReason === 'line_quota' ? '线路流量额度已用完。' : '线路已停用，现有记录未说明停用原因。'} {ln.recoveryHint}
+                    </div>}
+                    {ln.includedByAggregate !== false && Number(ln.assignedProtocolCount) === 0 && <div className="mt-1 text-default-600">当前没有已分配协议，因此线路不会产生节点输出；客户端格式还会按支持范围过滤。</div>}
+                    {ln.includedByAggregate !== false && Number(ln.assignedProtocolCount) > 0 && <div className="mt-1 text-default-600">已分配协议数不等于最终输出数；订阅生成和客户端格式都可能过滤，请以实际客户端解析结果为准。</div>}
+                  </div>
                   <div className="flex items-center gap-2">
                     <Chip size="sm" variant="flat" color={isRelay ? 'warning' : 'primary'}>
                       {isRelay ? `🔀 中转${ln.landingName ? '→' + ln.landingName : ''}` : '🖥️ 直连'}
@@ -2282,4 +2290,4 @@ export default function UserPage() {
       </div>
 
   );
-} 
+}

@@ -234,6 +234,11 @@ export default function MySubPage() {
           </CardBody>
         </Card>
       )}
+      {!loading && lines.length === 0 && socksNodes.length === 0 && (
+        <Card><CardBody className="text-sm text-default-600" role="status">
+          目前没有已分配且启用的线路。请联系管理员分配线路；线路恢复或新增后，刷新此页并更新客户端订阅。
+        </CardBody></Card>
+      )}
 
       {isAdmin() && JwtUtil.getUserIdFromToken() != null && (
         <QuanxPermission
@@ -414,9 +419,19 @@ export default function MySubPage() {
             const quota = ln.quotaGb > 0 ? ln.quotaGb * GB : 0;
             const pct = quota > 0 ? Math.min(100, (used / quota) * 100) : 0;
             const stopped = ln.lineStatus === 0;
+            const excluded = ln.includedByAggregate === false;
             return (
               <Card key={idx} className={stopped ? "opacity-70" : ""}>
                 <CardBody className="space-y-3">
+                  <div className="rounded-lg border border-default-200 p-3 text-sm" role="status">
+                    <div className="font-semibold">{excluded ? "未纳入聚合订阅" : "符合聚合订阅纳入条件"}</div>
+                    {excluded && <div className="mt-1 text-default-600">
+                      {ln.excludeReason === "account_expired" ? "账号已到期。" : ln.excludeReason === "account_disabled" ? "账号已停用。" : ln.excludeReason === "account_quota" ? "账号总流量已用完。" : ln.excludeReason === "line_expired" ? "这条线路已到期。" : ln.excludeReason === "line_quota" ? "这条线路的流量额度已用完。" : "这条线路已停用，现有记录未说明停用原因。"}
+                      {ln.recoveryHint && <span> {ln.recoveryHint}</span>}
+                    </div>}
+                    {!excluded && Number(ln.assignedProtocolCount) === 0 && <div className="mt-1 text-default-600">当前没有已分配协议，因此线路不会产生节点输出。客户端格式还会进行额外过滤，请以实际解析结果为准。</div>}
+                    {!excluded && Number(ln.assignedProtocolCount) > 0 && <div className="mt-1 text-default-600">已分配协议数不等于最终输出数；协议链接生成和客户端格式还会过滤，请以客户端实际解析结果为准。</div>}
+                  </div>
                   {/* 标题行:类型 + 机器 + 协议数 */}
                   <div className="flex items-center gap-2 flex-wrap">
                     <Chip size="sm" variant="flat" color={isRelay ? "warning" : "primary"}>
