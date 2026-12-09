@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "vite-frontend/**"
+      - "springboot-backend/**"
       - "tools/**"
       - "panel_install.sh"
       - ".github/workflows/frontend-check.yml"
