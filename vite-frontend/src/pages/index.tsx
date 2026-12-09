@@ -271,6 +271,7 @@ export default function IndexPage() {
 
     } catch (error) {
       console.error('初始化验证码失败:', error);
+      if (!mountedRef.current) return;
       toast.error('验证码初始化失败，请刷新页面重试');
       setShowCaptcha(false);
       releaseSubmitLock();
