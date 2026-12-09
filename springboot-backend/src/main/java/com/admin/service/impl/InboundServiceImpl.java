@@ -1493,10 +1493,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             String key = SubNames.lineKey(in.getNodeId(), in.getLandingId());
             assignedByLine.computeIfAbsent(key, ignored -> new java.util.ArrayList<>()).add(assigned);
         }
-        for (InboundLine record : inboundLineMapper.selectList(new QueryWrapper<InboundLine>().eq("user_id", userId))) {
-            String key = SubNames.lineKey(record.getNodeId(), record.getLandingId());
-            assignedByLine.computeIfAbsent(key, ignored -> new java.util.ArrayList<>());
-        }
+        for (String key : userLinesMap.keySet()) assignedByLine.computeIfAbsent(key, ignored -> new java.util.ArrayList<>());
         java.util.Set<Long> diagnosticNodeScope = null;
         if (!self && !com.admin.common.utils.NodePermissionHelper.isSuperAdmin()) {
             diagnosticNodeScope = com.admin.common.utils.NodePermissionHelper.getCurrentManagedNodeIds(userMapper);
@@ -1696,32 +1693,6 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
                 diagnostics.add(diagnostic);
             }
             result.put("lineDiagnostics", diagnostics);
-            for (int i = 0; i < lines.size(); i++) {
-                JSONObject item = lines.getJSONObject(i);
-                String key = item.getLongValue("nodeId") + "|" + (item.getLong("landingId") == null ? 0L : item.getLongValue("landingId"));
-                InboundLine rec = userLinesMap.get(key);
-                long used = item.getLongValue("flow");
-                boolean lineExpired = rec != null && com.admin.common.utils.AccountLimits.expired(rec.getExpTime(), now);
-                boolean lineQuotaExceeded = rec != null && com.admin.common.utils.AccountLimits.lineDepleted(rec.getFlow(), used);
-                boolean manuallyOrOtherwiseStopped = item.getIntValue("lineStatus") != 1;
-                String reason = accountExpired ? "account_expired" : accountDisabled ? "account_disabled"
-                        : accountQuotaExceeded ? "account_quota" : lineExpired ? "line_expired"
-                        : lineQuotaExceeded ? "line_quota" : manuallyOrOtherwiseStopped ? "line_stopped" : null;
-                boolean hasOutputProtocol = item.getIntValue("protocolCount") > 0;
-                boolean included = reason == null && hasOutputProtocol;
-                item.put("includedByAggregate", included);
-                if (reason == null && !hasOutputProtocol) {
-                    reason = "no_output_protocol";
-                }
-                item.put("excludeReason", reason);
-                item.put("assignedProtocolCount", item.getIntValue("protocolCount"));
-                item.put("recoveryHint", reason == null ? null : (reason.startsWith("account_")
-                        ? "请联系管理员检查账号状态、到期时间或总流量。"
-                        : reason.equals("line_expired") || reason.equals("line_quota")
-                        ? "请联系管理员续期或调整该线路额度；符合条件后系统按现有流程恢复。"
-                        : "请联系管理员检查并恢复该线路。"));
-                item.put("subscriptionStatus", status);
-            }
         }
         return R.ok(result);
     }

@@ -29,6 +29,9 @@ import toast from 'react-hot-toast';
 import { QuanxPermission, QuanxSubscription } from '@/components/quanx-subscription';
 import { SocksNodesSection, SocksNodeItem } from '@/components/socks-nodes-card';
 import { SubAccessLogsPanel } from '@/components/sub-access-logs-panel';
+import { mergeSubscriptionLineDiagnostics, subscriptionLineKey } from '@/utils/subscription-line-diagnostics';
+
+const diagnosticReasonLabel = (reason: string | null) => reason === 'account_expired' ? '账号已到期。' : reason === 'account_disabled' ? '账号已停用。' : reason === 'account_quota' ? '账号总流量已用完。' : reason === 'line_expired' ? '线路已到期。' : reason === 'line_quota' ? '线路流量额度已用完。' : reason === 'line_stopped' ? '线路已停用。' : reason === 'no_active_assignment' ? '没有启用的协议分配。' : '没有可输出到通用聚合订阅的协议。';
 import { 
   User, 
   UserForm, 
@@ -326,6 +329,7 @@ export default function UserPage() {
   const { isOpen: isSubModalOpen, onOpen: onSubModalOpen, onClose: onSubModalClose } = useDisclosure();
   const [subLines, setSubLines] = useState<any[]>([]);
   const [subLineDiagnostics, setSubLineDiagnostics] = useState<any[] | null>(null);
+  const subDiagnosticRows = mergeSubscriptionLineDiagnostics(subLines, subLineDiagnostics);
   const [subSocksNodes, setSubSocksNodes] = useState<SocksNodeItem[]>([]);
   const [subAllToken, setSubAllToken] = useState<string>('');
   const [subQuantumultXEnabled, setSubQuantumultXEnabled] = useState<boolean>(false);
@@ -2008,26 +2012,33 @@ export default function UserPage() {
                 </div>
               </div>
             )}
-            {subLines.map((ln: any, idx: number) => {
-              const url = subUrl(ln.subToken);
-              const isRelay = ln.type === 'relay';
-              const diagnostic = subLineDiagnostics?.find((d: any) => d.nodeId === ln.nodeId && (d.landingId ?? null) === (ln.landingId ?? null));
+            {subDiagnosticRows.map((ln: any, idx: number) => {
+              const legacyLine = subLines.find((line: any) => subscriptionLineKey(line) === subscriptionLineKey(ln));
+              const diagnostic = ln.diagnosticAvailable ? ln : null;
+              if (!legacyLine) return <div key={`diagnostic-${subscriptionLineKey(ln)}`} className="rounded-xl border border-default-200 p-3 text-sm" role="status">
+                <div className="font-semibold">{ln.nodeName}{ln.landingName ? ` → ${ln.landingName}` : ''} · {ln.includedByAggregate ? '满足聚合订阅线路准入条件' : '未纳入聚合订阅'}</div>
+                {ln.includedByAggregate
+                  ? <div className="mt-1 text-default-600">线路准入条件已满足；生成器或不同客户端格式仍可能过滤个别协议。</div>
+                  : <div className="mt-1 text-default-600">{diagnosticReasonLabel(ln.excludeReason)} {ln.recoveryHint}</div>}
+              </div>;
+              const line = legacyLine;
+              const url = subUrl(line.subToken);
+              const isRelay = line.type === 'relay';
+              const matchedDiagnostic = diagnostic;
               return (
                 <div key={idx} className="tms-subpanel border border-default-200 rounded-lg p-3 space-y-2">
-                  {diagnostic ? <div className="rounded-lg border border-default-200 p-3 text-sm" role="status">
-                    <div className="font-semibold">{diagnostic.includedByAggregate ? '满足聚合订阅线路准入条件' : '未纳入聚合订阅'}</div>
-                    {!diagnostic.includedByAggregate && <div className="mt-1 text-default-600">
-                      {diagnostic.excludeReason === 'account_expired' ? '账号已到期。' : diagnostic.excludeReason === 'account_disabled' ? '账号已停用。' : diagnostic.excludeReason === 'account_quota' ? '账号总流量已用完。' : diagnostic.excludeReason === 'line_expired' ? '线路已到期。' : diagnostic.excludeReason === 'line_quota' ? '线路流量额度已用完。' : diagnostic.excludeReason === 'line_stopped' ? '线路已停用。' : diagnostic.excludeReason === 'no_active_assignment' ? '没有启用的协议分配。' : '没有可输出到通用聚合订阅的协议。'} {diagnostic.recoveryHint}
-                    </div>}
-                    {diagnostic.includedByAggregate && <div className="mt-1 text-default-600">这只表示线路满足账号、线路及协议类型的准入条件；生成器或不同客户端格式仍可能过滤个别协议。</div>}
+                  {matchedDiagnostic ? <div className="rounded-lg border border-default-200 p-3 text-sm" role="status">
+                    <div className="font-semibold">{matchedDiagnostic.includedByAggregate ? '满足聚合订阅线路准入条件' : '未纳入聚合订阅'}</div>
+                    {!matchedDiagnostic.includedByAggregate && <div className="mt-1 text-default-600">{diagnosticReasonLabel(matchedDiagnostic.excludeReason)} {matchedDiagnostic.recoveryHint}</div>}
+                    {matchedDiagnostic.includedByAggregate && <div className="mt-1 text-default-600">这只表示线路满足账号、线路及协议类型的准入条件；生成器或不同客户端格式仍可能过滤个别协议。</div>}
                   </div> : <div className="rounded-lg border border-default-200 p-3 text-sm text-default-600" role="status">线路诊断暂不可用，无法确认是否纳入聚合订阅。请刷新页面或联系管理员。</div>}
                   <div className="flex items-center gap-2">
-                    <Chip size="sm" variant="flat" color={isRelay ? 'warning' : 'primary'}>
-                      {isRelay ? `🔀 中转${ln.landingName ? '→' + ln.landingName : ''}` : '🖥️ 直连'}
+                  <Chip size="sm" variant="flat" color={isRelay ? 'warning' : 'primary'}>
+                      {isRelay ? `🔀 中转${line.landingName ? '→' + line.landingName : ''}` : '🖥️ 直连'}
                     </Chip>
-                    <span className="font-medium truncate">{ln.nodeName}</span>
-                    <Chip size="sm" variant="flat">{ln.protocolCount} 协议</Chip>
-                    {ln.lineStatus === 0 && (
+                    <span className="font-medium truncate">{line.nodeName}</span>
+                    <Chip size="sm" variant="flat">{line.protocolCount} 协议</Chip>
+                    {line.lineStatus === 0 && (
                       <Chip size="sm" variant="flat" color="danger">已停用</Chip>
                     )}
                   </div>
@@ -2193,12 +2204,6 @@ export default function UserPage() {
                 </div>
               );
             })}
-            {subLineDiagnostics && subLineDiagnostics.filter((d: any) => !d.includedByAggregate).map((d: any) => (
-              <div key={`excluded-${d.nodeId}-${d.landingId ?? 0}`} className="rounded-lg border border-default-200 p-3 text-sm" role="status">
-                <div className="font-semibold">{d.nodeName}{d.landingName ? ` → ${d.landingName}` : ""} · 未纳入聚合订阅</div>
-                <div className="mt-1 text-default-600">{d.excludeReason === 'account_expired' ? '账号已到期。' : d.excludeReason === 'account_disabled' ? '账号已停用。' : d.excludeReason === 'account_quota' ? '账号总流量已用完。' : d.excludeReason === 'line_expired' ? '线路已到期。' : d.excludeReason === 'line_quota' ? '线路流量额度已用完。' : d.excludeReason === 'line_stopped' ? '线路已停用。' : d.excludeReason === 'no_active_assignment' ? '没有启用的协议分配。' : '没有可输出到通用聚合订阅的协议。'} {d.recoveryHint}</div>
-              </div>
-            ))}
             {subLineDiagnostics === null && <div className="rounded-lg border border-default-200 p-3 text-sm text-default-600" role="status">线路诊断暂不可用，未显示的线路原因无法确认。请刷新页面或联系管理员。</div>}
             <SocksNodesSection
               nodes={subSocksNodes}

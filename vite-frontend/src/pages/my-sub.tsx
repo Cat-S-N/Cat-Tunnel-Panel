@@ -13,6 +13,9 @@ import { SubQrToggle } from "@/components/sub-qr";
 import { QuanxPermission, QuanxSubscription } from "@/components/quanx-subscription";
 import { SocksNodesSection, SocksNodeItem } from "@/components/socks-nodes-card";
 import { getSubBase } from "@/utils/sub-base";
+import { mergeSubscriptionLineDiagnostics, subscriptionLineKey } from "@/utils/subscription-line-diagnostics";
+
+const diagnosticReasonLabel = (reason: string | null) => reason === "account_expired" ? "账号已到期。" : reason === "account_disabled" ? "账号已停用。" : reason === "account_quota" ? "账号总流量已用完。" : reason === "line_expired" ? "线路已到期。" : reason === "line_quota" ? "线路流量额度已用完。" : reason === "line_stopped" ? "线路已停用。" : reason === "no_active_assignment" ? "没有启用的协议分配。" : "没有可输出到通用聚合订阅的协议。";
 
 /**
  * 我的订阅(车友视角)· 一条订阅 = 一个套餐。
@@ -154,6 +157,8 @@ export default function MySubPage() {
     }
     return { total: lines.length, directCount, relayCount, totalProtocols };
   }, [lines]);
+  const diagnosticRows = useMemo(() => mergeSubscriptionLineDiagnostics(lines, lineDiagnostics), [lines, lineDiagnostics]);
+  const excludedDiagnosticRows = diagnosticRows.filter((row: any) => row.diagnosticAvailable && !row.includedByAggregate && !lines.some((line: any) => subscriptionLineKey(line) === subscriptionLineKey(row)));
 
   const filteredLines = useMemo(() => {
     const kw = searchKeyword.trim().toLowerCase();
@@ -324,16 +329,10 @@ export default function MySubPage() {
             </div>
           </CardBody>
         </Card>
-      ) : lines.length === 0 ? (
+      ) : lines.length === 0 && excludedDiagnosticRows.length === 0 ? (
         <Card className="border border-divider">
           <CardBody className="text-center text-default-500 py-10 text-sm leading-relaxed">
-            {lineDiagnostics?.length ? <>
-              <div className="font-semibold text-default-700">当前没有符合准入条件的线路</div>
-              <div className="mt-2 space-y-2">{lineDiagnostics.map((d: any) => <div key={`${d.nodeId}-${d.landingId ?? 0}`} className="rounded-lg border border-default-200 p-3 text-left">
-                <div className="font-medium">{d.nodeName}{d.landingName ? ` → ${d.landingName}` : ""}</div>
-                <div>{d.excludeReason === "account_expired" ? "账号已到期。" : d.excludeReason === "account_disabled" ? "账号已停用。" : d.excludeReason === "account_quota" ? "账号总流量已用完。" : d.excludeReason === "line_expired" ? "线路已到期。" : d.excludeReason === "line_quota" ? "线路流量额度已用完。" : d.excludeReason === "line_stopped" ? "线路已停用。" : d.excludeReason === "no_active_assignment" ? "没有启用的协议分配。" : "没有可输出到通用聚合订阅的协议。"} {d.recoveryHint}</div>
-              </div>)}</div>
-            </> : lineDiagnostics === null ? "线路诊断暂不可用，无法判断是尚未分配还是线路被过滤。请刷新页面或联系管理员。" : <>
+            {lineDiagnostics === null ? "线路诊断暂不可用，无法判断是尚未分配还是线路被过滤。请刷新页面或联系管理员。" : <>
               还没有分配线路。管理员可在「协议管理」或「中转」分配线路；符合条件后刷新并更新客户端订阅。
             </>}
           </CardBody>
@@ -415,20 +414,26 @@ export default function MySubPage() {
               </CardBody>
             </Card>
           ) : (
-            filteredLines.map((ln: any, idx: number) => {
-            const url = subUrl(ln.subToken);
-            const isRelay = ln.type === "relay";
-            const used = ln.flow || 0;
-            const quota = ln.quotaGb > 0 ? ln.quotaGb * GB : 0;
+            [...filteredLines, ...excludedDiagnosticRows].map((ln: any, idx: number) => {
+            const diagnostic = lineDiagnostics?.find((d: any) => subscriptionLineKey(d) === subscriptionLineKey(ln));
+            const legacyLine = lines.find((line: any) => subscriptionLineKey(line) === subscriptionLineKey(ln));
+            const displayLine = legacyLine || ln;
+            if (!legacyLine) return <Card key={`diagnostic-${subscriptionLineKey(ln)}`}><CardBody className="space-y-2 text-sm" role="status">
+              <div className="font-semibold">{ln.nodeName}{ln.landingName ? ` → ${ln.landingName}` : ""} · 未纳入聚合订阅</div>
+              <div className="text-default-600">{diagnosticReasonLabel(ln.excludeReason)} {ln.recoveryHint}</div>
+            </CardBody></Card>;
+            const url = displayLine.subToken ? subUrl(displayLine.subToken) : "";
+            const isRelay = displayLine.type === "relay";
+            const used = displayLine.flow || 0;
+            const quota = displayLine.quotaGb > 0 ? displayLine.quotaGb * GB : 0;
             const pct = quota > 0 ? Math.min(100, (used / quota) * 100) : 0;
-            const stopped = ln.lineStatus === 0;
-            const diagnostic = lineDiagnostics?.find((d: any) => d.nodeId === ln.nodeId && (d.landingId ?? null) === (ln.landingId ?? null));
+            const stopped = displayLine.lineStatus === 0;
             return (
               <Card key={idx} className={stopped ? "opacity-70" : ""}>
                 <CardBody className="space-y-3">
                   {diagnostic ? <div className="rounded-lg border border-default-200 p-3 text-sm" role="status">
                     <div className="font-semibold">{diagnostic.includedByAggregate ? "满足聚合订阅线路准入条件" : "未纳入聚合订阅"}</div>
-                    {!diagnostic.includedByAggregate && <div className="mt-1 text-default-600">{diagnostic.excludeReason === "account_expired" ? "账号已到期。" : diagnostic.excludeReason === "account_disabled" ? "账号已停用。" : diagnostic.excludeReason === "account_quota" ? "账号总流量已用完。" : diagnostic.excludeReason === "line_expired" ? "这条线路已到期。" : diagnostic.excludeReason === "line_quota" ? "这条线路流量额度已用完。" : diagnostic.excludeReason === "line_stopped" ? "这条线路已停用。" : diagnostic.excludeReason === "no_active_assignment" ? "没有启用的协议分配。" : "没有可输出到通用聚合订阅的协议。"} {diagnostic.recoveryHint}</div>}
+                    {!diagnostic.includedByAggregate && <div className="mt-1 text-default-600">{diagnosticReasonLabel(diagnostic.excludeReason)} {diagnostic.recoveryHint}</div>}
                     {diagnostic.includedByAggregate && <div className="mt-1 text-default-600">这只表示线路满足账号、线路及协议类型的准入条件；生成器或不同客户端格式仍可能过滤个别协议。</div>}
                   </div> : <div className="rounded-lg border border-default-200 p-3 text-sm text-default-600" role="status">线路诊断暂不可用，无法确认是否纳入聚合订阅。请刷新页面或联系管理员。</div>}
                   {/* 标题行:类型 + 机器 + 协议数 */}
