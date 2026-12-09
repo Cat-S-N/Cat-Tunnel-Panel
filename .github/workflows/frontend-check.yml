@@ -5,6 +5,7 @@ on:
     paths:
       - "vite-frontend/**"
       - "tools/**"
+      - "panel_install.sh"
       - ".github/workflows/frontend-check.yml"
       - ".github/workflows/docker-build.yml"
 
@@ -44,3 +45,9 @@ jobs:
 
       - name: Test paired image manifest fixtures
         run: python3 -m unittest discover -s tools -p 'test_*image_manifest.py' -v
+
+      - name: Test safe updater behavior and entrypoints
+        run: python3 -m unittest tools.test_safe_panel_update -v
+
+      - name: Test updater against isolated Docker Compose services
+        run: bash tools/test-client-update.sh
