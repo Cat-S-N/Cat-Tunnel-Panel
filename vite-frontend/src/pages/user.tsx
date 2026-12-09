@@ -325,6 +325,7 @@ export default function UserPage() {
   // 订阅线路模态框(合体面板:车友的每台机器一条订阅,直连/中转各一条)
   const { isOpen: isSubModalOpen, onOpen: onSubModalOpen, onClose: onSubModalClose } = useDisclosure();
   const [subLines, setSubLines] = useState<any[]>([]);
+  const [subLineDiagnostics, setSubLineDiagnostics] = useState<any[] | null>(null);
   const [subSocksNodes, setSubSocksNodes] = useState<SocksNodeItem[]>([]);
   const [subAllToken, setSubAllToken] = useState<string>('');
   const [subQuantumultXEnabled, setSubQuantumultXEnabled] = useState<boolean>(false);
@@ -396,13 +397,15 @@ export default function UserPage() {
       const socksNodes: SocksNodeItem[] = !Array.isArray(d) && Array.isArray(d?.socksNodes) ? d.socksNodes : [];
       setSubAllToken(!Array.isArray(d) && d?.allSubToken ? d.allSubToken : '');
       setSubQuantumultXEnabled(!Array.isArray(d) && d?.quantumultXEnabled === true);
-      if (!lines.length && !socksNodes.length) {
+      const diagnostics = !Array.isArray(d) && Array.isArray(d?.lineDiagnostics) ? d.lineDiagnostics : [];
+      if (!lines.length && !socksNodes.length && diagnostics.length === 0) {
         toast.error('该车友还没分配任何线路,先去「协议管理」或「中转」分配');
         return;
       }
       setSubUserName(user.user);
       setSubUserId(user.id);
       setSubLines(lines);
+      setSubLineDiagnostics(!Array.isArray(d) && Array.isArray(d?.lineDiagnostics) ? d.lineDiagnostics : null);
       setSubSocksNodes(socksNodes);
       onSubModalOpen();
     } catch (e) {
@@ -414,6 +417,7 @@ export default function UserPage() {
     const res = await getUserLines(userId);
     const d: any = res.code === 0 ? res.data : null;
     setSubLines(Array.isArray(d) ? d : (d?.lines || []));
+    setSubLineDiagnostics(!Array.isArray(d) && Array.isArray(d?.lineDiagnostics) ? d.lineDiagnostics : null);
     setSubSocksNodes(!Array.isArray(d) && Array.isArray(d?.socksNodes) ? d.socksNodes : []);
     if (!Array.isArray(d) && d) {
       if (typeof d.allSubToken === 'string') {
@@ -2007,16 +2011,16 @@ export default function UserPage() {
             {subLines.map((ln: any, idx: number) => {
               const url = subUrl(ln.subToken);
               const isRelay = ln.type === 'relay';
+              const diagnostic = subLineDiagnostics?.find((d: any) => d.nodeId === ln.nodeId && (d.landingId ?? null) === (ln.landingId ?? null));
               return (
                 <div key={idx} className="tms-subpanel border border-default-200 rounded-lg p-3 space-y-2">
-                  <div className="rounded-lg border border-default-200 p-3 text-sm" role="status">
-                    <div className="font-semibold">{ln.includedByAggregate === false ? '未纳入聚合订阅' : '符合聚合订阅纳入条件'}</div>
-                    {ln.includedByAggregate === false && <div className="mt-1 text-default-600">
-                      {ln.excludeReason === 'account_expired' ? '账号已到期。' : ln.excludeReason === 'account_disabled' ? '账号已停用。' : ln.excludeReason === 'account_quota' ? '账号总流量已用完。' : ln.excludeReason === 'line_expired' ? '线路已到期。' : ln.excludeReason === 'line_quota' ? '线路流量额度已用完。' : '线路已停用，现有记录未说明停用原因。'} {ln.recoveryHint}
+                  {diagnostic ? <div className="rounded-lg border border-default-200 p-3 text-sm" role="status">
+                    <div className="font-semibold">{diagnostic.includedByAggregate ? '满足聚合订阅线路准入条件' : '未纳入聚合订阅'}</div>
+                    {!diagnostic.includedByAggregate && <div className="mt-1 text-default-600">
+                      {diagnostic.excludeReason === 'account_expired' ? '账号已到期。' : diagnostic.excludeReason === 'account_disabled' ? '账号已停用。' : diagnostic.excludeReason === 'account_quota' ? '账号总流量已用完。' : diagnostic.excludeReason === 'line_expired' ? '线路已到期。' : diagnostic.excludeReason === 'line_quota' ? '线路流量额度已用完。' : diagnostic.excludeReason === 'line_stopped' ? '线路已停用。' : diagnostic.excludeReason === 'no_active_assignment' ? '没有启用的协议分配。' : '没有可输出到通用聚合订阅的协议。'} {diagnostic.recoveryHint}
                     </div>}
-                    {ln.includedByAggregate !== false && Number(ln.assignedProtocolCount) === 0 && <div className="mt-1 text-default-600">当前没有已分配协议，因此线路不会产生节点输出；客户端格式还会按支持范围过滤。</div>}
-                    {ln.includedByAggregate !== false && Number(ln.assignedProtocolCount) > 0 && <div className="mt-1 text-default-600">已分配协议数不等于最终输出数；订阅生成和客户端格式都可能过滤，请以实际客户端解析结果为准。</div>}
-                  </div>
+                    {diagnostic.includedByAggregate && <div className="mt-1 text-default-600">这只表示线路满足账号、线路及协议类型的准入条件；生成器或不同客户端格式仍可能过滤个别协议。</div>}
+                  </div> : <div className="rounded-lg border border-default-200 p-3 text-sm text-default-600" role="status">线路诊断暂不可用，无法确认是否纳入聚合订阅。请刷新页面或联系管理员。</div>}
                   <div className="flex items-center gap-2">
                     <Chip size="sm" variant="flat" color={isRelay ? 'warning' : 'primary'}>
                       {isRelay ? `🔀 中转${ln.landingName ? '→' + ln.landingName : ''}` : '🖥️ 直连'}
@@ -2189,6 +2193,13 @@ export default function UserPage() {
                 </div>
               );
             })}
+            {subLineDiagnostics && subLineDiagnostics.filter((d: any) => !d.includedByAggregate).map((d: any) => (
+              <div key={`excluded-${d.nodeId}-${d.landingId ?? 0}`} className="rounded-lg border border-default-200 p-3 text-sm" role="status">
+                <div className="font-semibold">{d.nodeName}{d.landingName ? ` → ${d.landingName}` : ""} · 未纳入聚合订阅</div>
+                <div className="mt-1 text-default-600">{d.excludeReason === 'account_expired' ? '账号已到期。' : d.excludeReason === 'account_disabled' ? '账号已停用。' : d.excludeReason === 'account_quota' ? '账号总流量已用完。' : d.excludeReason === 'line_expired' ? '线路已到期。' : d.excludeReason === 'line_quota' ? '线路流量额度已用完。' : d.excludeReason === 'line_stopped' ? '线路已停用。' : d.excludeReason === 'no_active_assignment' ? '没有启用的协议分配。' : '没有可输出到通用聚合订阅的协议。'} {d.recoveryHint}</div>
+              </div>
+            ))}
+            {subLineDiagnostics === null && <div className="rounded-lg border border-default-200 p-3 text-sm text-default-600" role="status">线路诊断暂不可用，未显示的线路原因无法确认。请刷新页面或联系管理员。</div>}
             <SocksNodesSection
               nodes={subSocksNodes}
               onResetPassword={async (item) => {

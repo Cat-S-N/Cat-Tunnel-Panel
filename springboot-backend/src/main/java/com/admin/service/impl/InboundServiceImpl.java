@@ -1470,6 +1470,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
     @Override
     public R getUserLines(Long userId, boolean self) {
         com.alibaba.fastjson.JSONArray lines = new com.alibaba.fastjson.JSONArray();
+        com.alibaba.fastjson.JSONArray diagnostics = new com.alibaba.fastjson.JSONArray();
         com.alibaba.fastjson.JSONArray socksNodes = new com.alibaba.fastjson.JSONArray();
         if (userId == null) {
             JSONObject empty = new JSONObject();
@@ -1485,6 +1486,21 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         java.util.Map<Long, Node> nodeMap = preloadNodesForInbounds(inboundCache.values());
         java.util.Map<Long, com.admin.entity.Landing> landingMap = preloadLandingsForInbounds(inboundCache.values());
         java.util.Map<String, InboundLine> userLinesMap = preloadUserLines(userId);
+        java.util.Map<String, java.util.List<InboundUser>> assignedByLine = new java.util.LinkedHashMap<>();
+        for (InboundUser assigned : ius) {
+            Inbound in = inboundCache.get(assigned.getInboundId());
+            if (in == null) continue;
+            String key = SubNames.lineKey(in.getNodeId(), in.getLandingId());
+            assignedByLine.computeIfAbsent(key, ignored -> new java.util.ArrayList<>()).add(assigned);
+        }
+        for (InboundLine record : inboundLineMapper.selectList(new QueryWrapper<InboundLine>().eq("user_id", userId))) {
+            String key = SubNames.lineKey(record.getNodeId(), record.getLandingId());
+            assignedByLine.computeIfAbsent(key, ignored -> new java.util.ArrayList<>());
+        }
+        java.util.Set<Long> diagnosticNodeScope = null;
+        if (!self && !com.admin.common.utils.NodePermissionHelper.isSuperAdmin()) {
+            diagnosticNodeScope = com.admin.common.utils.NodePermissionHelper.getCurrentManagedNodeIds(userMapper);
+        }
         java.util.Map<String, long[]> lineKey = new java.util.HashMap<>(); // key -> [nodeId, landingId(0=直连)]
         for (InboundUser iu : ius) {
             if (iu.getStatus() != null && iu.getStatus() == 0) {
@@ -1499,7 +1515,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             byLine.computeIfAbsent(key, k -> new java.util.ArrayList<>()).add(iu);
             lineKey.putIfAbsent(key, new long[]{in.getNodeId(), lid});
         }
-        SubNames.UserNames names = byLine.isEmpty() ? SubNames.UserNames.EMPTY : nodeNameStore.load(userId);
+        SubNames.UserNames names = assignedByLine.isEmpty() ? SubNames.UserNames.EMPTY : nodeNameStore.load(userId);
         for (java.util.Map.Entry<String, java.util.List<InboundUser>> e : byLine.entrySet()) {
             long[] k = lineKey.get(e.getKey());
             Long nodeId = k[0];
@@ -1631,6 +1647,55 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             status.put("admin", admin);
             status.put("now", now);
             result.put("subscriptionStatus", status);
+            for (java.util.Map.Entry<String, java.util.List<InboundUser>> entry : assignedByLine.entrySet()) {
+                String key = entry.getKey();
+                long nodeId = Long.parseLong(key.substring(0, key.indexOf('|')));
+                if (diagnosticNodeScope != null && !diagnosticNodeScope.contains(nodeId)) continue;
+                long landingValue = Long.parseLong(key.substring(key.indexOf('|') + 1));
+                Long landingId = landingValue == 0L ? null : landingValue;
+                InboundLine rec = userLinesMap.get(key);
+                long usedBytes = 0L;
+                int assignedCount = 0;
+                int aggregateProtocolCount = 0;
+                boolean hasActiveAssignment = false;
+                for (InboundUser iu : entry.getValue()) {
+                    Forward f = iu.getGostForwardId() == null ? null : forwardCache.get(iu.getGostForwardId());
+                    if (f != null) usedBytes += (f.getInFlow() == null ? 0L : f.getInFlow()) + (f.getOutFlow() == null ? 0L : f.getOutFlow());
+                    if (iu.getStatus() != null && iu.getStatus() == 0) continue;
+                    hasActiveAssignment = true;
+                    assignedCount++;
+                    Inbound assignedInbound = inboundCache.get(iu.getInboundId());
+                    if (assignedInbound != null && !isStandaloneProxy(assignedInbound.getProtocol())) aggregateProtocolCount++;
+                }
+                boolean lineExpired = rec != null && com.admin.common.utils.AccountLimits.expired(rec.getExpTime(), now);
+                boolean lineQuotaExceeded = rec != null && com.admin.common.utils.AccountLimits.lineDepleted(rec.getFlow(), usedBytes);
+                boolean lineStopped = rec != null && rec.getStatus() != null && rec.getStatus() != 1;
+                String reason = com.admin.common.utils.SubscriptionLineDiagnosis.reason(accountExpired, accountDisabled,
+                        accountQuotaExceeded, lineExpired, lineQuotaExceeded, lineStopped,
+                        hasActiveAssignment, aggregateProtocolCount);
+                JSONObject diagnostic = new JSONObject();
+                diagnostic.put("nodeId", nodeId);
+                diagnostic.put("landingId", landingId);
+                String diagnosticAlias = names.line(nodeId, landingId);
+                diagnostic.put("nodeName", self ? (diagnosticAlias == null ? "线路" : diagnosticAlias)
+                        : (nodeMap.get(nodeId) == null ? "机器#" + nodeId : nodeMap.get(nodeId).getName()));
+                diagnostic.put("type", landingId == null ? "direct" : "relay");
+                diagnostic.put("landingName", self ? null : (landingId == null || landingMap.get(landingId) == null ? null : landingMap.get(landingId).getName()));
+                diagnostic.put("lineStatus", rec == null ? 1 : rec.getStatus());
+                diagnostic.put("includedByAggregate", reason == null && assignedCount > 0);
+                diagnostic.put("excludeReason", reason);
+                diagnostic.put("assignedProtocolCount", assignedCount);
+                diagnostic.put("aggregateProtocolCount", aggregateProtocolCount);
+                diagnostic.put("recoveryHint", reason == null ? null : reason.startsWith("account_")
+                        ? "请联系管理员检查账号状态、到期时间或总流量。"
+                        : reason.equals("line_expired") || reason.equals("line_quota")
+                        ? "请联系管理员续期或调整该线路额度；符合条件后按现有流程恢复。"
+                        : reason.equals("no_active_assignment") ? "请联系管理员重新启用线路协议分配。"
+                        : reason.equals("no_output_protocol") ? "线路已分配的协议不支持通用聚合订阅；SOCKS/HTTP/HTTPS 通过独立卡片提供。"
+                        : "请联系管理员检查并恢复该线路。原因是手动停用或记录状态未明时，请由管理员确认。" );
+                diagnostics.add(diagnostic);
+            }
+            result.put("lineDiagnostics", diagnostics);
             for (int i = 0; i < lines.size(); i++) {
                 JSONObject item = lines.getJSONObject(i);
                 String key = item.getLongValue("nodeId") + "|" + (item.getLong("landingId") == null ? 0L : item.getLongValue("landingId"));

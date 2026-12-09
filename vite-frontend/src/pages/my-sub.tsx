@@ -22,6 +22,7 @@ import { getSubBase } from "@/utils/sub-base";
  */
 export default function MySubPage() {
   const [lines, setLines] = useState<any[]>([]);
+  const [lineDiagnostics, setLineDiagnostics] = useState<any[] | null>(null);
   const [socksNodes, setSocksNodes] = useState<SocksNodeItem[]>([]);
   // 「全部线路」聚合订阅:一条链接包含他所有线路,以后新开线路也不用重发
   const [allSubToken, setAllSubToken] = useState<string>("");
@@ -94,6 +95,7 @@ export default function MySubPage() {
         // 万一前后端镜像版本不同步也不会白屏
         const d: any = ln.data;
         setLines(Array.isArray(d) ? d : (d?.lines || []));
+        setLineDiagnostics(Array.isArray(d) ? null : (Array.isArray(d?.lineDiagnostics) ? d.lineDiagnostics : null));
         setSocksNodes(!Array.isArray(d) && Array.isArray(d?.socksNodes) ? d.socksNodes : []);
         if (!Array.isArray(d) && d?.allSubToken) setAllSubToken(d.allSubToken);
         setQuantumultXEnabled(!Array.isArray(d) && d?.quantumultXEnabled === true);
@@ -234,12 +236,6 @@ export default function MySubPage() {
           </CardBody>
         </Card>
       )}
-      {!loading && lines.length === 0 && socksNodes.length === 0 && (
-        <Card><CardBody className="text-sm text-default-600" role="status">
-          目前没有已分配且启用的线路。请联系管理员分配线路；线路恢复或新增后，刷新此页并更新客户端订阅。
-        </CardBody></Card>
-      )}
-
       {isAdmin() && JwtUtil.getUserIdFromToken() != null && (
         <QuanxPermission
           userId={JwtUtil.getUserIdFromToken()!}
@@ -331,8 +327,15 @@ export default function MySubPage() {
       ) : lines.length === 0 ? (
         <Card className="border border-divider">
           <CardBody className="text-center text-default-500 py-10 text-sm leading-relaxed">
-            还没有可用线路。管理员在「协议管理」或「中转」的机器卡上点「分配用户」给你开通；
-            如果你就是管理员、想自己用，点那张卡上的「🔑 我自己用」即可。
+            {lineDiagnostics?.length ? <>
+              <div className="font-semibold text-default-700">当前没有符合准入条件的线路</div>
+              <div className="mt-2 space-y-2">{lineDiagnostics.map((d: any) => <div key={`${d.nodeId}-${d.landingId ?? 0}`} className="rounded-lg border border-default-200 p-3 text-left">
+                <div className="font-medium">{d.nodeName}{d.landingName ? ` → ${d.landingName}` : ""}</div>
+                <div>{d.excludeReason === "account_expired" ? "账号已到期。" : d.excludeReason === "account_disabled" ? "账号已停用。" : d.excludeReason === "account_quota" ? "账号总流量已用完。" : d.excludeReason === "line_expired" ? "线路已到期。" : d.excludeReason === "line_quota" ? "线路流量额度已用完。" : d.excludeReason === "line_stopped" ? "线路已停用。" : d.excludeReason === "no_active_assignment" ? "没有启用的协议分配。" : "没有可输出到通用聚合订阅的协议。"} {d.recoveryHint}</div>
+              </div>)}</div>
+            </> : lineDiagnostics === null ? "线路诊断暂不可用，无法判断是尚未分配还是线路被过滤。请刷新页面或联系管理员。" : <>
+              还没有分配线路。管理员可在「协议管理」或「中转」分配线路；符合条件后刷新并更新客户端订阅。
+            </>}
           </CardBody>
         </Card>
       ) : (
@@ -419,19 +422,15 @@ export default function MySubPage() {
             const quota = ln.quotaGb > 0 ? ln.quotaGb * GB : 0;
             const pct = quota > 0 ? Math.min(100, (used / quota) * 100) : 0;
             const stopped = ln.lineStatus === 0;
-            const excluded = ln.includedByAggregate === false;
+            const diagnostic = lineDiagnostics?.find((d: any) => d.nodeId === ln.nodeId && (d.landingId ?? null) === (ln.landingId ?? null));
             return (
               <Card key={idx} className={stopped ? "opacity-70" : ""}>
                 <CardBody className="space-y-3">
-                  <div className="rounded-lg border border-default-200 p-3 text-sm" role="status">
-                    <div className="font-semibold">{excluded ? "未纳入聚合订阅" : "符合聚合订阅纳入条件"}</div>
-                    {excluded && <div className="mt-1 text-default-600">
-                      {ln.excludeReason === "account_expired" ? "账号已到期。" : ln.excludeReason === "account_disabled" ? "账号已停用。" : ln.excludeReason === "account_quota" ? "账号总流量已用完。" : ln.excludeReason === "line_expired" ? "这条线路已到期。" : ln.excludeReason === "line_quota" ? "这条线路的流量额度已用完。" : "这条线路已停用，现有记录未说明停用原因。"}
-                      {ln.recoveryHint && <span> {ln.recoveryHint}</span>}
-                    </div>}
-                    {!excluded && Number(ln.assignedProtocolCount) === 0 && <div className="mt-1 text-default-600">当前没有已分配协议，因此线路不会产生节点输出。客户端格式还会进行额外过滤，请以实际解析结果为准。</div>}
-                    {!excluded && Number(ln.assignedProtocolCount) > 0 && <div className="mt-1 text-default-600">已分配协议数不等于最终输出数；协议链接生成和客户端格式还会过滤，请以客户端实际解析结果为准。</div>}
-                  </div>
+                  {diagnostic ? <div className="rounded-lg border border-default-200 p-3 text-sm" role="status">
+                    <div className="font-semibold">{diagnostic.includedByAggregate ? "满足聚合订阅线路准入条件" : "未纳入聚合订阅"}</div>
+                    {!diagnostic.includedByAggregate && <div className="mt-1 text-default-600">{diagnostic.excludeReason === "account_expired" ? "账号已到期。" : diagnostic.excludeReason === "account_disabled" ? "账号已停用。" : diagnostic.excludeReason === "account_quota" ? "账号总流量已用完。" : diagnostic.excludeReason === "line_expired" ? "这条线路已到期。" : diagnostic.excludeReason === "line_quota" ? "这条线路流量额度已用完。" : diagnostic.excludeReason === "line_stopped" ? "这条线路已停用。" : diagnostic.excludeReason === "no_active_assignment" ? "没有启用的协议分配。" : "没有可输出到通用聚合订阅的协议。"} {diagnostic.recoveryHint}</div>}
+                    {diagnostic.includedByAggregate && <div className="mt-1 text-default-600">这只表示线路满足账号、线路及协议类型的准入条件；生成器或不同客户端格式仍可能过滤个别协议。</div>}
+                  </div> : <div className="rounded-lg border border-default-200 p-3 text-sm text-default-600" role="status">线路诊断暂不可用，无法确认是否纳入聚合订阅。请刷新页面或联系管理员。</div>}
                   {/* 标题行:类型 + 机器 + 协议数 */}
                   <div className="flex items-center gap-2 flex-wrap">
                     <Chip size="sm" variant="flat" color={isRelay ? "warning" : "primary"}>
