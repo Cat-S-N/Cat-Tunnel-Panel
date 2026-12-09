@@ -48,3 +48,6 @@ jobs:
 
       - name: Test safe updater behavior and entrypoints
         run: python3 -m unittest tools.test_safe_panel_update -v
+
+      - name: Test updater against isolated Docker Compose services
+        run: bash tools/test-client-update.sh

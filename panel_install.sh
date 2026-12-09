@@ -1218,7 +1218,7 @@ clean_logs() {
 main() {
   case "${1:-install}" in
     install)   install_panel; delete_self ;;
-    update)    update_panel; delete_self ;;
+    update)    if update_panel; then delete_self; else exit $?; fi ;;
     uninstall) uninstall_panel; delete_self ;;
     purge)     purge_panel; delete_self ;;
     export)    export_migration_sql; delete_self ;;
@@ -1248,7 +1248,7 @@ menu_loop() {
 
     case $choice in
       1) install_panel; delete_self; break ;;
-      2) update_panel; break ;;
+      2) if update_panel; then break; else echo "❌ 更新失败；旧服务已保留或已尝试恢复"; return 1; fi ;;
       3) uninstall_panel; break ;;
       4) purge_panel; break ;;
       5) show_status ;;

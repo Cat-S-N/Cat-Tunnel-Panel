@@ -42,11 +42,15 @@ if a and a[0]=='compose':
  if 'config' in a and '--format' in a:
   print(json.dumps({'services':{s:{'ports':[{'published':p}]} for s,p in [('mysql',23306),('backend',6365),('frontend',6366)]}})); raise SystemExit
  record(a[1:]); raise SystemExit(1 if os.getenv('FAIL_PULL') and 'pull' in a else 0)
-if a[:2]==['info','--format']: print('amd64')
-elif a and a[0]=='inspect':
+if a[:2]==['info','--format']: print(os.getenv('FAKE_ARCH','amd64'))
+elif a and a[0]=='image' and a[1]=='tag': raise SystemExit
+if a and a[0]=='image' and a[1]=='inspect':
+ print('sha256:old'+('b'*61 if 'backend' in a[-1] or a[-1].startswith('old/backend') else 'f'*61)); raise SystemExit
+if a and a[0]=='inspect':
  c=a[-1]; f=a[2] if len(a)>2 else ''
  if 'Health' in f: print('healthy')
  elif '.Id' in f: print({'gost-mysql':'db-id','springboot-backend':'be-id','vite-frontend':'fe-id'}.get(c,'id'))
+ elif '.Image' in f: print('sha256:old'+('b'*61 if c=='springboot-backend' else 'f'*61))
  elif '.Config.Image' in f: print({'springboot-backend':'old/backend:1','vite-frontend':'old/frontend:1'}.get(c,'image'))
  else: print(('running' if os.path.exists(os.environ['FAKE_MODE']) and open(os.environ['FAKE_MODE']).read()=='old' else os.getenv('BACKEND_STATE','running')) if c=='springboot-backend' else os.getenv('FRONTEND_STATE','running') if c=='vite-frontend' else 'running')
 elif a and a[0]=='exec':
@@ -87,7 +91,7 @@ elif '127.0.0.1:6366' in ' '.join(a): print('<html>')
         script = (ROOT / "panel_install.sh").read_text()
         for dispatch in (
             "install)   install_panel; delete_self ;;",
-            "update)    update_panel; delete_self ;;",
+            "update)    if update_panel; then delete_self; else exit $?; fi ;;",
             "uninstall) uninstall_panel; delete_self ;;",
             "purge)     purge_panel; delete_self ;;",
             "export)    export_migration_sql; delete_self ;;",
@@ -95,7 +99,7 @@ elif '127.0.0.1:6366' in ' '.join(a): print('<html>')
             "status)    show_status ;;",
             'domain)    setup_domain "$2" ;;',
             "menu)      menu_loop ;;",
-            "2) update_panel; break ;;",
+            "2) if update_panel; then break; else echo \"❌ 更新失败；旧服务已保留或已尝试恢复\"; return 1; fi ;;",
         ):
             with self.subTest(dispatch=dispatch):
                 self.assertIn(dispatch, script)
@@ -103,7 +107,7 @@ elif '127.0.0.1:6366' in ' '.join(a): print('<html>')
     def test_menu_update_preserves_menu_directory_for_compose_project(self):
         script = (ROOT / "panel_install.sh").read_text()
         menu = script[script.index('menu_loop() {'):]
-        self.assertIn('2) update_panel; break ;;', menu)
+        self.assertIn('2) if update_panel; then break;', menu)
 
     def run_update(self, extra=None):
         return subprocess.run(["bash", str(SCRIPT)], cwd=self.root, env=self.env | (extra or {}),
@@ -145,6 +149,12 @@ elif '127.0.0.1:6366' in ' '.join(a): print('<html>')
         ups = [call for call in self.calls() if "up" in call]
         self.assertEqual([call[-1] for call in ups], ["backend", "frontend"])
 
+    def test_engine_architecture_aliases_are_accepted(self):
+        for architecture in ("x86_64", "aarch64", "armv8"):
+            with self.subTest(architecture=architecture):
+                result = self.run_update({"FAKE_ARCH": architecture})
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_existing_compose_and_volume_definition_are_not_rewritten(self):
         compose = self.root / "compose.yml"
         original = "services:\n  mysql:\n    volumes: [panel-db:/var/lib/mysql]\n  backend: {}\n  frontend: {}\nvolumes:\n  panel-db: {}\n"
@@ -155,8 +165,11 @@ elif '127.0.0.1:6366' in ' '.join(a): print('<html>')
 
     def test_interrupted_update_restores_recorded_pair_before_new_pull(self):
         state = self.state / "rollback.env"
-        state.write_text("source_commit=" + "d" * 40 + "\nbackend_image=old/backend:7\n"
-                         "frontend_image=old/frontend:7\ndatabase_container_id=db-id\n")
+        state.write_text("source_commit=" + "d" * 40 + "\nbackend_image=sha256:old" + "b" * 61 + "\n"
+                         "frontend_image=sha256:old" + "f" * 61 + "\n"
+                         "backend_tag=local/cat-tunnel-panel-backend:rollback-test\n"
+                         "frontend_tag=local/cat-tunnel-panel-frontend:rollback-test\n"
+                         "database_container_id=db-id\n")
         result = self.run_update({"BACKEND_STATE": "exited"})
         self.assertEqual(result.returncode, 0, result.stderr)
         commands = self.calls()
@@ -164,7 +177,7 @@ elif '127.0.0.1:6366' in ' '.join(a): print('<html>')
                        if "up" in call and any(".tms-rollback-" in arg for arg in call))
         self.assertEqual(len([call for call in commands if "up" in call]), 1)
         self.assertIn("Previous app images restored", result.stdout)
-        self.assertEqual(state.read_text(), "")
+        self.assertFalse(state.exists())
 
     def test_real_command_and_menu_dispatch_reach_installed_helper(self):
         install = self.root / "install"
@@ -194,6 +207,25 @@ elif '127.0.0.1:6366' in ' '.join(a): print('<html>')
                               text=True, capture_output=True, timeout=5)
         self.assertEqual(menu.returncode, 0, menu.stderr)
         self.assertIn("helper-reached", menu.stdout)
+
+    def test_command_and_menu_propagate_helper_failure(self):
+        for entry in ("update", "menu"):
+            with self.subTest(entry=entry):
+                install = self.root / ("install-" + entry)
+                (install / "tools").mkdir(parents=True)
+                (install / "panel_install.sh").write_bytes((ROOT / "panel_install.sh").read_bytes())
+                helper = install / "tools/safe-panel-update.sh"
+                helper.write_text("#!/bin/sh\necho helper-failed >&2\nexit 42\n")
+                helper.chmod(0o755)
+                args = ["bash", str(install / "panel_install.sh"), entry]
+                kwargs = {}
+                if entry == "menu":
+                    kwargs["input"] = "2\n"
+                result = subprocess.run(args, cwd=self.root,
+                                        env=self.env | {"UPDATE_MENU_TEST": "1", "TMS_SOURCE_COMMIT": "e" * 40},
+                                        text=True, capture_output=True, timeout=5, **kwargs)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("helper-failed", result.stderr)
 
 
 if __name__ == "__main__":
