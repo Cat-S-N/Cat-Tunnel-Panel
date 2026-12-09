@@ -977,6 +977,16 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
 
     @Override
     public String buildFlClashPreset(String token) {
+        if (token == null || token.isEmpty()) {
+            return "";
+        }
+        User aggregateUser = userMapper.selectOne(
+                new QueryWrapper<User>().eq("all_sub_token", token).last("limit 1"));
+        // 此预设仅面向「全部线路」入口；单线路 token 应继续使用原有 Clash 规则。
+        if (aggregateUser == null || com.admin.common.utils.AccountLimits.accountBlocked(
+                aggregateUser, System.currentTimeMillis())) {
+            return emptyClashYaml();
+        }
         return buildClashSubscription(token, true);
     }
 

@@ -281,7 +281,9 @@ public class ClashUtil {
         for (String domain : Arrays.asList(
                 "google.com", "googleapis.com", "gstatic.com", "googleusercontent.com",
                 "googleapis.cn", "gstatic.cn",
-                "openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com"
+                "openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com",
+                "oaistatsig.com", "openaimerge.com", "cdn.openaimerge.com",
+                "cdn.platform.openai.com", "challenges.cloudflare.com"
         )) {
             rules.add("DOMAIN-SUFFIX," + domain + ",🚀 节点选择");
         }

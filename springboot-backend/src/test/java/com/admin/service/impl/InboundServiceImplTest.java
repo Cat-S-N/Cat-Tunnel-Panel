@@ -126,6 +126,15 @@ class InboundServiceImplTest {
         assertTrue(inboundService.buildFlClashPreset(null).isEmpty());
     }
 
+    @Test
+    void flClashPresetRejectsUnknownAndSingleLineTokensWithoutProxyCredentials() {
+        when(userMapper.selectOne(any())).thenReturn(null);
+        String invalid = inboundService.buildFlClashPreset("synthetic-invalid-token");
+        assertTrue(invalid.contains("proxies: []"));
+        assertFalse(invalid.contains("synthetic-invalid-token"));
+        verify(inboundUserMapper, never()).selectList(any());
+    }
+
     private Node sampleNode(Long id) {
         Node n = new Node();
         n.setId(id);

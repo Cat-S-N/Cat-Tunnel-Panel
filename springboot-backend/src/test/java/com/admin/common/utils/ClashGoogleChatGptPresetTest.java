@@ -20,6 +20,10 @@ class ClashGoogleChatGptPresetTest {
         assertEquals("DOMAIN-SUFFIX,google.com,🚀 节点选择", rules.get(0));
         assertTrue(rules.contains("DOMAIN-SUFFIX,chatgpt.com,🚀 节点选择"));
         assertTrue(rules.contains("DOMAIN-SUFFIX,openai.com,🚀 节点选择"));
+        assertTrue(rules.contains("DOMAIN-SUFFIX,oaistatsig.com,🚀 节点选择"));
+        assertTrue(rules.contains("DOMAIN-SUFFIX,cdn.openaimerge.com,🚀 节点选择"));
+        assertTrue(rules.contains("DOMAIN-SUFFIX,cdn.platform.openai.com,🚀 节点选择"));
+        assertTrue(rules.contains("DOMAIN-SUFFIX,challenges.cloudflare.com,🚀 节点选择"));
         assertFalse(rules.stream().anyMatch(rule -> rule.contains("googlevideo.com") || rule.contains("youtube.com")));
         assertEquals("MATCH,DIRECT", rules.get(rules.size() - 1));
         assertTrue(rules.stream().allMatch(rule -> rule.endsWith(",🚀 节点选择") || rule.equals("MATCH,DIRECT")));

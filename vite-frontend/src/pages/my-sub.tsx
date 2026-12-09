@@ -319,7 +319,7 @@ export default function MySubPage() {
               两种格式不通用,贴错了客户端里会是空的。
             </div>
             <div className="text-xs text-default-400">
-              FlClash 预设仅将 Google（不含 YouTube 视频 CDN）与 ChatGPT / OpenAI 域名交给「节点选择」，其余流量直连；Google 登录、搜索及 API 等关联服务可能随域名规则走节点。
+              FlClash 预设将 Google 与 ChatGPT / OpenAI 官方所列的登录、静态资源及验证域名交给「节点选择」，其余流量直连；YouTube 视频 CDN 不在规则内。Google 登录、搜索及依赖所列 OpenAI 域名的页面功能可能走节点，通用 Cloudflare 域名保持直连。
             </div>
           </CardBody>
         </Card>
