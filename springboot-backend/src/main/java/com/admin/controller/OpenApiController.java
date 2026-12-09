@@ -43,12 +43,12 @@ public class OpenApiController extends BaseController {
 
     /** 订阅:按 token 返回该用户所有协议链接的 base64(客户端订阅用,免登录) */
     @GetMapping("/sub")
-    public String sub(@RequestParam("token") String token,
+    public ResponseEntity<String> sub(@RequestParam("token") String token,
                       javax.servlet.http.HttpServletRequest request) {
         if (subAccessStore != null) {
             subAccessStore.record(token, "sub", request);
         }
-        return inboundService.buildSubscription(token);
+        return ResponseEntity.ok().header("Cache-Control", "no-store").body(inboundService.buildSubscription(token));
     }
 
     /**
@@ -57,22 +57,22 @@ public class OpenApiController extends BaseController {
      * 3x-ui 和 s-ui 也都是独立路径。
      */
     @GetMapping(value = "/clash", produces = "text/yaml; charset=utf-8")
-    public String clash(@RequestParam("token") String token,
+    public ResponseEntity<String> clash(@RequestParam("token") String token,
                         javax.servlet.http.HttpServletRequest request) {
         if (subAccessStore != null) {
             subAccessStore.record(token, "clash", request);
         }
-        return inboundService.buildClashSubscription(token);
+        return ResponseEntity.ok().header("Cache-Control", "no-store").body(inboundService.buildClashSubscription(token));
     }
 
     /** 仅 Google 与 ChatGPT 相关域名走节点的 FlClash / Mihomo 预设。 */
     @GetMapping(value = "/clash/google-chatgpt", produces = "text/yaml; charset=utf-8")
-    public String flClashPreset(@RequestParam("token") String token,
+    public ResponseEntity<String> flClashPreset(@RequestParam("token") String token,
                                 javax.servlet.http.HttpServletRequest request) {
         if (subAccessStore != null) {
             subAccessStore.record(token, "clash", request);
         }
-        return inboundService.buildFlClashPreset(token);
+        return ResponseEntity.ok().header("Cache-Control", "no-store").body(inboundService.buildFlClashPreset(token));
     }
 
     @LogAnnotation
