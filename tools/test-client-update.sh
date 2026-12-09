@@ -65,9 +65,10 @@ cd "$TMP/panel"
 # the current additive backend migrations so this DB matches the declared schema.
 docker compose -p "$NAME" -f docker-compose.yml --env-file .env up -d mysql
 for i in $(seq 1 60); do
-  if docker exec gost-mysql mysqladmin ping -uroot -ptms_test_password --silent >/dev/null 2>&1; then break; fi
+  if docker exec gost-mysql mysql -uroot -ptms_test_password -N -e 'SELECT 1' >/dev/null 2>&1; then break; fi
   sleep 2
 done
+docker exec gost-mysql mysql -uroot -ptms_test_password -N -e 'SELECT 1' >/dev/null
 docker exec -i gost-mysql mysql -uroot -ptms_test_password tms_test < "$TMP/panel/gost.sql" || {
   echo 'project gost.sql is not safely replayable as a one-shot integration fixture' >&2
   exit 1
