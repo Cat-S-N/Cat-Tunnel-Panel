@@ -1,0 +1,1126 @@
+/* 多主题(皮肤)样式表：
+   - 保留全部现有渐变/深空皮肤；
+   - 默认皮肤「像素黑白灰」严格限定在 html[data-skin="pixel"] 作用域内，绝不影响其他皮肤。 */
+
+/* body / #root 一律透明,别用不透明底盖住 html 的背景 */
+html[class] body,
+html[class] #root { background-color: transparent !important; }
+
+/* ==========================================================================
+   像素黑白灰主题（默认主题，支持浅色 / 暗色双模式）
+   ========================================================================== */
+html[data-skin="pixel"] {
+  --pixel-bg: #f5f5f5;
+  --pixel-dot: rgba(17, 17, 17, 0.12);
+  --pixel-surface: #ffffff;
+  --pixel-surface-alt: #ececec;
+  --pixel-surface-hover: #e5e5e5;
+  --pixel-border: #171717;
+  --pixel-border-muted: #525252;
+  --pixel-border-subtle: #d4d4d4;
+  --pixel-shadow: #171717;
+  --pixel-text: #111111;
+  --pixel-text-muted: #525252;
+  --pixel-invert-bg: #171717;
+  --pixel-invert-fg: #ffffff;
+  --pixel-mono-font: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+
+  /* Toast 像素黑白灰配色 */
+  --toaster-bg: #ffffff;
+  --toaster-color: #111111;
+  --toaster-border: #171717;
+
+  /* HeroUI 浅色黑白灰单色系色板（HSL 三元组） */
+  --heroui-background: 0 0% 96%;
+  --heroui-foreground: 0 0% 7%;
+  --heroui-content1: 0 0% 100%;
+  --heroui-content2: 0 0% 96%;
+  --heroui-content3: 0 0% 90%;
+  --heroui-content4: 0 0% 83%;
+  --heroui-divider: 0 0% 78%;
+  --heroui-focus: 0 0% 9%;
+
+  --heroui-default: 0 0% 88%;
+  --heroui-default-foreground: 0 0% 9%;
+  --heroui-default-50: 0 0% 98%;
+  --heroui-default-100: 0 0% 94%;
+  --heroui-default-200: 0 0% 88%;
+  --heroui-default-300: 0 0% 80%;
+  --heroui-default-400: 0 0% 38%;
+  --heroui-default-500: 0 0% 32%;
+  --heroui-default-600: 0 0% 30%;
+  --heroui-default-700: 0 0% 22%;
+  --heroui-default-800: 0 0% 14%;
+  --heroui-default-900: 0 0% 8%;
+
+  --heroui-primary: 0 0% 9%;
+  --heroui-primary-foreground: 0 0% 100%;
+  --heroui-primary-50: 0 0% 96%;
+  --heroui-primary-100: 0 0% 90%;
+  --heroui-primary-200: 0 0% 80%;
+  --heroui-primary-300: 0 0% 64%;
+  --heroui-primary-400: 0 0% 45%;
+  --heroui-primary-500: 0 0% 26%;
+  --heroui-primary-600: 0 0% 14%;
+  --heroui-primary-700: 0 0% 9%;
+  --heroui-primary-800: 0 0% 6%;
+  --heroui-primary-900: 0 0% 4%;
+
+  --heroui-secondary: 0 0% 28%;
+  --heroui-secondary-foreground: 0 0% 100%;
+  --heroui-secondary-50: 0 0% 95%;
+  --heroui-secondary-100: 0 0% 88%;
+  --heroui-secondary-200: 0 0% 76%;
+  --heroui-secondary-300: 0 0% 58%;
+  --heroui-secondary-400: 0 0% 42%;
+  --heroui-secondary-500: 0 0% 30%;
+  --heroui-secondary-600: 0 0% 22%;
+  --heroui-secondary-700: 0 0% 16%;
+  --heroui-secondary-800: 0 0% 11%;
+  --heroui-secondary-900: 0 0% 7%;
+
+  /* 像素硬边圆角变量 */
+  --heroui-radius-small: 0px;
+  --heroui-radius-medium: 2px;
+  --heroui-radius-large: 2px;
+
+  /* 极淡像素点阵底纹，保证正文与表格高清晰度 */
+  background-color: var(--pixel-bg) !important;
+  background-image: radial-gradient(var(--pixel-dot) 1px, transparent 1px) !important;
+  background-size: 16px 16px !important;
+  background-attachment: fixed !important;
+}
+
+html[data-skin="pixel"].dark {
+  --pixel-bg: #0d0d0d;
+  --pixel-dot: rgba(250, 250, 250, 0.11);
+  --pixel-surface: #161616;
+  --pixel-surface-alt: #222222;
+  --pixel-surface-hover: #2b2b2b;
+  --pixel-border: #d4d4d4;
+  --pixel-border-muted: #737373;
+  --pixel-border-subtle: #333333;
+  --pixel-shadow: #4a4a4a;
+  --pixel-text: #fafafa;
+  --pixel-text-muted: #a3a3a3;
+  --pixel-invert-bg: #fafafa;
+  --pixel-invert-fg: #0d0d0d;
+
+  --toaster-bg: #161616;
+  --toaster-color: #fafafa;
+  --toaster-border: #d4d4d4;
+
+  /* HeroUI 暗色黑白灰单色系色板 */
+  --heroui-background: 0 0% 5%;
+  --heroui-foreground: 0 0% 98%;
+  --heroui-content1: 0 0% 9%;
+  --heroui-content2: 0 0% 13%;
+  --heroui-content3: 0 0% 18%;
+  --heroui-content4: 0 0% 24%;
+  --heroui-divider: 0 0% 26%;
+  --heroui-focus: 0 0% 96%;
+
+  --heroui-default: 0 0% 20%;
+  --heroui-default-foreground: 0 0% 96%;
+  --heroui-default-50: 0 0% 11%;
+  --heroui-default-100: 0 0% 15%;
+  --heroui-default-200: 0 0% 21%;
+  --heroui-default-300: 0 0% 30%;
+  --heroui-default-400: 0 0% 62%;
+  --heroui-default-500: 0 0% 68%;
+  --heroui-default-600: 0 0% 78%;
+  --heroui-default-700: 0 0% 86%;
+  --heroui-default-800: 0 0% 92%;
+  --heroui-default-900: 0 0% 98%;
+
+  --heroui-primary: 0 0% 96%;
+  --heroui-primary-foreground: 0 0% 6%;
+  --heroui-primary-50: 0 0% 12%;
+  --heroui-primary-100: 0 0% 18%;
+  --heroui-primary-200: 0 0% 28%;
+  --heroui-primary-300: 0 0% 88%;
+  --heroui-primary-400: 0 0% 92%;
+  --heroui-primary-500: 0 0% 96%;
+  --heroui-primary-600: 0 0% 82%;
+  --heroui-primary-700: 0 0% 88%;
+  --heroui-primary-800: 0 0% 94%;
+  --heroui-primary-900: 0 0% 98%;
+
+  --heroui-secondary: 0 0% 78%;
+  --heroui-secondary-foreground: 0 0% 6%;
+  --heroui-secondary-50: 0 0% 12%;
+  --heroui-secondary-100: 0 0% 18%;
+  --heroui-secondary-200: 0 0% 28%;
+  --heroui-secondary-300: 0 0% 76%;
+  --heroui-secondary-400: 0 0% 82%;
+  --heroui-secondary-500: 0 0% 86%;
+  --heroui-secondary-600: 0 0% 90%;
+  --heroui-secondary-700: 0 0% 93%;
+  --heroui-secondary-800: 0 0% 96%;
+  --heroui-secondary-900: 0 0% 98%;
+
+  background-color: var(--pixel-bg) !important;
+  background-image: radial-gradient(var(--pixel-dot) 1px, transparent 1px) !important;
+  background-size: 16px 16px !important;
+  background-attachment: fixed !important;
+}
+
+/* 让 DefaultLayout / H5Layout / H5SimpleLayout / SettingsPage 透明透出像素点阵底纹（H1） */
+html[data-skin="pixel"] #root > div.min-h-screen,
+html[data-skin="pixel"] #root > div.min-h-screen > main,
+html[data-skin="pixel"] #root [data-overlay-container] > div.min-h-screen,
+html[data-skin="pixel"] #root [data-overlay-container] > div.min-h-screen > main,
+html[data-skin="pixel"] #root div.min-h-screen.bg-white,
+html[data-skin="pixel"] #root div.min-h-screen.bg-gray-100,
+html[data-skin="pixel"] #root div.min-h-screen.bg-gray-50 {
+  background-color: transparent !important;
+}
+
+/* 侧边栏与顶栏：去除毛玻璃，采用清晰 2px 像素实线边框与高对比单色表面 */
+html[data-skin="pixel"] aside {
+  background-color: var(--pixel-surface) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-right: 2px solid var(--pixel-border) !important;
+  box-shadow: none !important;
+}
+
+html[data-skin="pixel"] header,
+html[data-skin="pixel"] nav[class*="border-t"] {
+  background-color: var(--pixel-surface) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-color: var(--pixel-border) !important;
+  box-shadow: none !important;
+}
+
+html[data-skin="pixel"] header {
+  border-bottom: 2px solid var(--pixel-border) !important;
+}
+
+html[data-skin="pixel"] nav[class*="border-t"] {
+  border-top: 2px solid var(--pixel-border) !important;
+}
+
+/* 侧边栏导航项：高对比黑白灰反色激活态 + 像素硬边 + 6px 呼吸间距（L4） */
+html[data-skin="pixel"] aside nav ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+html[data-skin="pixel"] aside nav ul > li {
+  margin-top: 0 !important;
+}
+
+html[data-skin="pixel"] aside nav ul button {
+  border-radius: 2px !important;
+  border: 2px solid transparent;
+  transition: background-color 80ms steps(2), color 80ms steps(2), transform 80ms steps(2);
+}
+
+html[data-skin="pixel"] aside nav ul button:hover {
+  background-color: var(--pixel-surface-alt) !important;
+  border-color: var(--pixel-border-muted);
+}
+
+html[data-skin="pixel"] aside nav ul button.bg-primary-100 {
+  background-color: var(--pixel-invert-bg) !important;
+  color: var(--pixel-invert-fg) !important;
+  border: 2px solid var(--pixel-border) !important;
+  box-shadow: 3px 3px 0 0 var(--pixel-shadow) !important;
+}
+
+/* 卡片（HeroUI Card 与通用面板卡片）：2px 像素边框 + 4px 硬边偏移阴影 */
+html[data-skin="pixel"] .bg-content1:not([role="dialog"]):not([data-slot="content"]):not([data-slot="wrapper"]) {
+  background-color: var(--pixel-surface) !important;
+  border: 2px solid var(--pixel-border) !important;
+  border-radius: 2px !important;
+  box-shadow: 4px 4px 0 0 var(--pixel-shadow) !important;
+}
+
+/* 嵌套容器降级阴影，避免重影杂乱（M2） */
+html[data-skin="pixel"] .bg-content1 .bg-content1,
+html[data-skin="pixel"] [role="dialog"] .bg-content1,
+html[data-skin="pixel"] [role="dialog"] [data-slot="wrapper"]:has(table) {
+  box-shadow: none !important;
+  border-width: 1px !important;
+  border-color: var(--pixel-border-muted) !important;
+}
+
+/* 弹窗 Modal、下拉菜单 Dropdown、浮层 Popover / Tooltip（H2：排除 Accordion 与 DatePicker 内层 Calendar） */
+html[data-skin="pixel"] [role="dialog"],
+html[data-skin="pixel"] [data-placement] > [data-slot="content"],
+html[data-skin="pixel"] body > div:not(#root) [data-slot="content"]:not([data-slot="content"] [data-slot="content"]) {
+  background-color: var(--pixel-surface) !important;
+  border: 2px solid var(--pixel-border) !important;
+  border-radius: 2px !important;
+  box-shadow: 6px 6px 0 0 var(--pixel-shadow) !important;
+}
+
+/* Accordion 展开内容区：简洁虚线分隔，无双层边框与大阴影（H2） */
+html[data-skin="pixel"] [data-slot="base"] > section > [data-slot="content"],
+html[data-skin="pixel"] [data-slot="base"] > div > [data-slot="content"]:not([data-placement] > [data-slot="content"]) {
+  background-color: transparent !important;
+  border: none !important;
+  border-top: 1px dashed var(--pixel-border-subtle) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+/* 清除像素模式下的遮罩毛玻璃（H4） */
+html[data-skin="pixel"] [data-slot="backdrop"],
+html[data-skin="pixel"] .backdrop-blur-sm {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html[data-skin="pixel"] [data-slot="backdrop"] {
+  background-color: rgba(0, 0, 0, 0.55) !important;
+}
+
+/* 表格容器与表头：像素方框 + 斑马纹 + 悬停/选中态（M1 / L2） */
+html[data-skin="pixel"] [data-slot="wrapper"]:has(table) {
+  background-color: var(--pixel-surface) !important;
+  border: 2px solid var(--pixel-border) !important;
+  border-radius: 2px !important;
+  box-shadow: 4px 4px 0 0 var(--pixel-shadow) !important;
+}
+
+html[data-skin="pixel"] table th {
+  border-radius: 0 !important;
+  background-color: var(--pixel-surface-alt) !important;
+  color: var(--pixel-text) !important;
+  border-bottom: 2px solid var(--pixel-border) !important;
+  font-family: var(--pixel-mono-font);
+  letter-spacing: 0.02em;
+}
+
+html[data-skin="pixel"] table td {
+  border-bottom: 1px solid var(--pixel-border-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-skin="pixel"] table tbody tr:nth-child(even) {
+  background-color: rgba(0, 0, 0, 0.025);
+}
+
+html[data-skin="pixel"].dark table tbody tr:nth-child(even) {
+  background-color: rgba(255, 255, 255, 0.03);
+}
+
+html[data-skin="pixel"] table tbody tr[data-hover="true"],
+html[data-skin="pixel"] table tbody tr:hover {
+  background-color: var(--pixel-surface-hover) !important;
+}
+
+html[data-skin="pixel"] table tbody tr[data-selected="true"] {
+  background-color: var(--pixel-surface-alt) !important;
+  outline: 1px solid var(--pixel-border);
+}
+
+/* Dropdown / Select 菜单项悬停与选中态（M1） */
+html[data-skin="pixel"] [role="menuitem"],
+html[data-skin="pixel"] [role="option"] {
+  border-radius: 2px !important;
+}
+
+html[data-skin="pixel"] [role="menuitem"][data-hover="true"],
+html[data-skin="pixel"] [role="option"][data-hover="true"] {
+  background-color: var(--pixel-surface-hover) !important;
+  color: var(--pixel-text) !important;
+}
+
+html[data-skin="pixel"] [role="menuitem"][data-selected="true"],
+html[data-skin="pixel"] [role="option"][data-selected="true"] {
+  background-color: var(--pixel-invert-bg) !important;
+  color: var(--pixel-invert-fg) !important;
+}
+
+/* 输入框、文本域、下拉选择器触发器 */
+html[data-skin="pixel"] [data-slot="input-wrapper"],
+html[data-skin="pixel"] [data-slot="trigger"] {
+  border-radius: 2px !important;
+  border: 2px solid var(--pixel-border-muted) !important;
+  background-color: var(--pixel-surface) !important;
+  box-shadow: none !important;
+}
+
+html[data-skin="pixel"] [data-slot="input-wrapper"][data-focus="true"],
+html[data-skin="pixel"] [data-slot="input-wrapper"]:focus-within,
+html[data-skin="pixel"] [data-slot="trigger"][data-open="true"],
+html[data-skin="pixel"] [data-slot="trigger"]:focus-visible {
+  border-color: var(--pixel-border) !important;
+  box-shadow: 2px 2px 0 0 var(--pixel-shadow) !important;
+}
+
+/* Switch 开关：方形轨道 + 方形滑块（M1） */
+html[data-skin="pixel"] label:has(> [data-slot="wrapper"] > [data-slot="thumb"]) [data-slot="wrapper"] {
+  border-radius: 2px !important;
+  border: 2px solid var(--pixel-border) !important;
+}
+
+html[data-skin="pixel"] label:has(> [data-slot="wrapper"] > [data-slot="thumb"]) [data-slot="thumb"] {
+  border-radius: 1px !important;
+  border: 1px solid var(--pixel-border) !important;
+  box-shadow: none !important;
+}
+
+/* Radio 单选框：方形外框 + 实心方块内核（M1） */
+html[data-skin="pixel"] label:has(> [data-slot="wrapper"] > [data-slot="control"]) [data-slot="wrapper"] {
+  border-radius: 2px !important;
+  border-color: var(--pixel-border) !important;
+}
+
+html[data-skin="pixel"] label:has(> [data-slot="wrapper"] > [data-slot="control"]) [data-slot="control"] {
+  border-radius: 0 !important;
+}
+
+/* Pagination 分页：2px 硬边 + 反色激活态（M1） */
+html[data-skin="pixel"] [data-slot="wrapper"] > li[data-slot="item"],
+html[data-skin="pixel"] [data-slot="wrapper"] > li[data-slot="prev"],
+html[data-skin="pixel"] [data-slot="wrapper"] > li[data-slot="next"] {
+  border-radius: 2px !important;
+  border: 2px solid var(--pixel-border-muted) !important;
+  background-color: var(--pixel-surface) !important;
+}
+
+html[data-skin="pixel"] [data-slot="wrapper"] > span[data-slot="cursor"] {
+  border-radius: 2px !important;
+  border: 2px solid var(--pixel-border) !important;
+  background-color: var(--pixel-invert-bg) !important;
+  color: var(--pixel-invert-fg) !important;
+  box-shadow: 2px 2px 0 0 var(--pixel-shadow) !important;
+}
+
+/* Alert 提示条：2px 像素边框 + 3px 硬阴影 + 方形图标框（M1） */
+html[data-skin="pixel"] [role="alert"][data-slot="base"],
+html[data-skin="pixel"] [data-slot="base"]:has(> [data-slot="icon-wrapper"]) {
+  border-radius: 2px !important;
+  border: 2px solid var(--pixel-border) !important;
+  box-shadow: 3px 3px 0 0 var(--pixel-shadow) !important;
+}
+
+html[data-skin="pixel"] [data-slot="icon-wrapper"] {
+  border-radius: 2px !important;
+}
+
+/* 按钮：硬边圆角 + 偏移像素阴影 + Hover 抬升 + Active 下沉 + Disabled 压平（M1 / M3 / L1 / H5） */
+html[data-skin="pixel"] button[data-slot="base"],
+html[data-skin="pixel"] a[data-slot="base"],
+html[data-skin="pixel"] button.z-0 {
+  border-radius: 2px !important;
+}
+
+html[data-skin="pixel"] button.bg-primary:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-secondary:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-default:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-danger:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-warning:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-success:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.border-default:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.border-primary:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-primary\/20:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-secondary\/20:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-default\/40:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-danger\/20:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-warning\/20:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-success\/20:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.fixed.bottom-6.right-6:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]) {
+  border: 2px solid var(--pixel-border) !important;
+  box-shadow: 3px 3px 0 0 var(--pixel-shadow) !important;
+  transition: transform 80ms steps(2), box-shadow 80ms steps(2), background-color 80ms steps(2) !important;
+}
+
+@media (hover: hover) {
+  html[data-skin="pixel"] button.bg-primary:hover:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+  html[data-skin="pixel"] button.bg-secondary:hover:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+  html[data-skin="pixel"] button.bg-default:hover:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+  html[data-skin="pixel"] button.bg-danger:hover:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+  html[data-skin="pixel"] button.bg-warning:hover:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+  html[data-skin="pixel"] button.bg-success:hover:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+  html[data-skin="pixel"] button.border-default:hover:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+  html[data-skin="pixel"] button.border-primary:hover:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+  html[data-skin="pixel"] button.bg-primary\/20:hover:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+  html[data-skin="pixel"] button.bg-secondary\/20:hover:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+  html[data-skin="pixel"] button.bg-default\/40:hover:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+  html[data-skin="pixel"] button.bg-danger\/20:hover:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+  html[data-skin="pixel"] button.bg-warning\/20:hover:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+  html[data-skin="pixel"] button.bg-success\/20:hover:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+  html[data-skin="pixel"] button.fixed.bottom-6.right-6:hover:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]) {
+    transform: translate(-1px, -1px) !important;
+    box-shadow: 4px 4px 0 0 var(--pixel-shadow) !important;
+  }
+}
+
+html[data-skin="pixel"] button.bg-primary:active:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-secondary:active:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-default:active:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-danger:active:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-warning:active:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-success:active:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.border-default:active:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.border-primary:active:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-primary\/20:active:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-secondary\/20:active:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-default\/40:active:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-danger\/20:active:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-warning\/20:active:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.bg-success\/20:active:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]),
+html[data-skin="pixel"] button.fixed.bottom-6.right-6:active:not(:disabled):not([data-disabled="true"]):not([aria-disabled="true"]) {
+  transform: translate(2px, 2px) !important;
+  box-shadow: 1px 1px 0 0 var(--pixel-shadow) !important;
+}
+
+/* 禁用态按钮压平阴影并柔化边框（M3） */
+html[data-skin="pixel"] button:disabled,
+html[data-skin="pixel"] button[data-disabled="true"],
+html[data-skin="pixel"] button[aria-disabled="true"] {
+  box-shadow: none !important;
+  border-color: var(--pixel-border-muted) !important;
+  transform: none !important;
+  opacity: 0.5 !important;
+}
+
+/* Chip 标签与状态徽章：硬边方形 + 等宽数字 */
+html[data-skin="pixel"] div[class*="rounded-full"][class*="items-center"][class*="inline-flex"],
+html[data-skin="pixel"] span[class*="rounded-full"][class*="items-center"][class*="inline-flex"] {
+  border-radius: 2px !important;
+  font-family: var(--pixel-mono-font);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 圆形图标容器与步骤圆标收口为像素方框（排除加载动画与状态小圆点，H5） */
+html[data-skin="pixel"] div.rounded-full[class*="items-center"][class*="justify-center"]:not(.animate-spin):not([class*="w-1.5"]):not([class*="w-2"]):not([class*="w-2.5"]):not([class*="w-3"]) {
+  border-radius: 2px !important;
+  border: 1.5px solid var(--pixel-border-muted);
+}
+
+html[data-skin="pixel"] span.rounded-full[class*="items-center"][class*="justify-center"]:not(.animate-spin):not([class*="w-1.5"]):not([class*="w-2"]):not([class*="w-2.5"]):not([class*="w-3"]) {
+  border-radius: 2px !important;
+}
+
+/* 进度条：直角像素条 + 分格刻度纹理（H3 / H5 / L2） */
+html[data-skin="pixel"] [data-slot="track"],
+html[data-skin="pixel"] div.rounded-full.overflow-hidden[class*="h-1.5"],
+html[data-skin="pixel"] div.rounded-full.overflow-hidden[class*="h-2"],
+html[data-skin="pixel"] .tms-progress-track {
+  border-radius: 0 !important;
+  border: 1px solid var(--pixel-border-muted) !important;
+  background-color: var(--pixel-surface-alt) !important;
+  background-image: none !important;
+}
+
+html[data-skin="pixel"] [data-slot="indicator"],
+html[data-skin="pixel"] div.rounded-full.overflow-hidden[class*="h-1.5"] > div,
+html[data-skin="pixel"] div.rounded-full.overflow-hidden[class*="h-2"] > div,
+html[data-skin="pixel"] .tms-progress-bar {
+  border-radius: 0 !important;
+}
+
+html[data-skin="pixel"] .tms-progress-bar:not(.tms-progress-unlimited-bar):not(.tms-progress-warning):not(.tms-progress-danger) {
+  background-color: var(--pixel-invert-bg) !important;
+}
+
+html[data-skin="pixel"] .tms-progress-bar.tms-progress-warning {
+  background-color: #d97706 !important;
+}
+
+html[data-skin="pixel"].dark .tms-progress-bar.tms-progress-warning {
+  background-color: #fbbf24 !important;
+}
+
+html[data-skin="pixel"] .tms-progress-bar.tms-progress-danger {
+  background-color: #dc2626 !important;
+}
+
+html[data-skin="pixel"].dark .tms-progress-bar.tms-progress-danger {
+  background-color: #f87171 !important;
+}
+
+html[data-skin="pixel"] .tms-progress-unlimited-bar {
+  background-color: transparent !important;
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--pixel-invert-bg) 0 4px,
+    var(--pixel-surface-alt) 4px 8px
+  ) !important;
+  opacity: 0.78 !important;
+}
+
+html[data-skin="pixel"] [data-slot="indicator"],
+html[data-skin="pixel"] div.rounded-full.overflow-hidden[class*="h-1.5"] > div,
+html[data-skin="pixel"] div.rounded-full.overflow-hidden[class*="h-2"] > div,
+html[data-skin="pixel"] .tms-progress-bar:not(.tms-progress-unlimited-bar) {
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0 6px,
+    rgba(0, 0, 0, 0.14) 6px 7px
+  );
+}
+
+html[data-skin="pixel"].dark [data-slot="indicator"],
+html[data-skin="pixel"].dark div.rounded-full.overflow-hidden[class*="h-1.5"] > div,
+html[data-skin="pixel"].dark div.rounded-full.overflow-hidden[class*="h-2"] > div,
+html[data-skin="pixel"].dark .tms-progress-bar:not(.tms-progress-unlimited-bar) {
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0 6px,
+    rgba(255, 255, 255, 0.16) 6px 7px
+  );
+}
+
+/* 推荐横幅、仪表盘、个人中心硬编码彩色清理（H3） */
+html[data-skin="pixel"] .tms-recommend-banner {
+  background-color: var(--pixel-surface) !important;
+  color: var(--pixel-text) !important;
+  border: 2px solid var(--pixel-border) !important;
+  border-radius: 2px !important;
+  box-shadow: 3px 3px 0 0 var(--pixel-shadow) !important;
+}
+
+html[data-skin="pixel"] .tms-recommend-banner-link {
+  background-color: var(--pixel-invert-bg) !important;
+  color: var(--pixel-invert-fg) !important;
+  border: 1.5px solid var(--pixel-border) !important;
+  border-radius: 2px !important;
+}
+
+html[data-skin="pixel"] .tms-recommend-banner-link:hover {
+  opacity: 0.85;
+}
+
+html[data-skin="pixel"] .tms-recommend-banner-close {
+  color: var(--pixel-text) !important;
+  border: 1.5px solid var(--pixel-border-muted) !important;
+  border-radius: 2px !important;
+}
+
+html[data-skin="pixel"] .tms-recommend-banner-close:hover {
+  background-color: var(--pixel-surface-hover) !important;
+  border-color: var(--pixel-border) !important;
+}
+
+html[data-skin="pixel"] .tms-stat-icon {
+  background-color: var(--pixel-surface-alt) !important;
+  border: 1.5px solid var(--pixel-border) !important;
+  border-radius: 2px !important;
+  color: var(--pixel-text) !important;
+}
+
+html[data-skin="pixel"] .tms-stat-icon svg {
+  color: var(--pixel-text) !important;
+}
+
+html[data-skin="pixel"] .tms-addr-chip {
+  background-color: var(--pixel-surface-alt) !important;
+  color: var(--pixel-text) !important;
+  border: 1px solid var(--pixel-border-muted) !important;
+  border-radius: 2px !important;
+}
+
+html[data-skin="pixel"] .tms-addr-chip:hover {
+  background-color: var(--pixel-surface-hover) !important;
+  border-color: var(--pixel-border) !important;
+}
+
+html[data-skin="pixel"] .tms-flow-metric {
+  color: var(--pixel-text) !important;
+}
+
+html[data-skin="pixel"] .tms-mono-badge {
+  background-color: var(--pixel-surface-alt) !important;
+  color: var(--pixel-text) !important;
+  border: 1px solid var(--pixel-border-muted) !important;
+  border-radius: 2px !important;
+}
+
+html[data-skin="pixel"] .tms-chart-tooltip {
+  background-color: var(--pixel-surface) !important;
+  color: var(--pixel-text) !important;
+  border: 2px solid var(--pixel-border) !important;
+  border-radius: 2px !important;
+  box-shadow: 3px 3px 0 0 var(--pixel-shadow) !important;
+}
+
+html[data-skin="pixel"] .tms-profile-grid-item {
+  border-radius: 2px !important;
+  border: 1.5px solid var(--pixel-border-subtle) !important;
+  background-color: var(--pixel-surface-alt) !important;
+}
+
+html[data-skin="pixel"] .tms-profile-grid-item:hover {
+  border-color: var(--pixel-border) !important;
+  background-color: var(--pixel-surface-hover) !important;
+}
+
+html[data-skin="pixel"] .tms-profile-grid-icon {
+  border-radius: 2px !important;
+  border: 1.5px solid var(--pixel-border) !important;
+  background-color: var(--pixel-surface) !important;
+  color: var(--pixel-text) !important;
+}
+
+/* react-hot-toast 像素卡片统一风格 + 左侧 4px 语义色条（H4） */
+html[data-skin="pixel"] .tms-toast {
+  background: var(--toaster-bg) !important;
+  color: var(--toaster-color) !important;
+  border: 2px solid var(--pixel-border) !important;
+  border-radius: 2px !important;
+  box-shadow: 4px 4px 0 0 var(--pixel-shadow) !important;
+  font-family: var(--pixel-mono-font);
+}
+
+html[data-skin="pixel"] .tms-toast-success {
+  border-left: 4px solid #16a34a !important;
+}
+
+html[data-skin="pixel"].dark .tms-toast-success {
+  border-left: 4px solid #4ade80 !important;
+}
+
+html[data-skin="pixel"] .tms-toast-error {
+  border-left: 4px solid #dc2626 !important;
+}
+
+html[data-skin="pixel"].dark .tms-toast-error {
+  border-left: 4px solid #f87171 !important;
+}
+
+html[data-skin="pixel"] .tms-toast-warning {
+  border-left: 4px solid #d97706 !important;
+}
+
+html[data-skin="pixel"].dark .tms-toast-warning {
+  border-left: 4px solid #fbbf24 !important;
+}
+
+/* 验证码弹窗像素硬边化，消除亮青/亮蓝轨道与圆角柔光（H4） */
+html[data-skin="pixel"] #tianai-captcha-parent {
+  background-color: var(--pixel-surface) !important;
+  border: 2px solid var(--pixel-border) !important;
+  border-radius: 2px !important;
+  box-shadow: 6px 6px 0 0 var(--pixel-shadow) !important;
+}
+
+html[data-skin="pixel"] #tianai-captcha-parent #tianai-captcha-bg-img,
+html[data-skin="pixel"] #tianai-captcha #tianai-captcha-slider-bg-canvas,
+html[data-skin="pixel"] #tianai-captcha.tianai-captcha-slider .bg-img-div img {
+  border-radius: 0 !important;
+}
+
+html[data-skin="pixel"] #tianai-captcha.tianai-captcha-slider .slider-move-track {
+  background: var(--pixel-surface-alt) !important;
+  color: var(--pixel-text-muted) !important;
+  border: 2px solid var(--pixel-border) !important;
+  border-radius: 2px !important;
+}
+
+html[data-skin="pixel"] #tianai-captcha-parent #tianai-captcha-slider-move-track-mask {
+  border-color: var(--pixel-border) !important;
+  background-color: var(--pixel-border-muted) !important;
+  border-radius: 0 !important;
+}
+
+html[data-skin="pixel"] #tianai-captcha.tianai-captcha-slider .slider-move .slider-move-btn {
+  border: 2px solid var(--pixel-border) !important;
+  border-radius: 2px !important;
+  box-shadow: 2px 2px 0 0 var(--pixel-shadow) !important;
+}
+
+html[data-skin="pixel"] #tianai-captcha.tianai-captcha-word-click .content #bg-img-click-mask .click-span {
+  border-radius: 2px !important;
+  background-color: var(--pixel-invert-bg) !important;
+  color: var(--pixel-invert-fg) !important;
+  border-color: var(--pixel-border) !important;
+}
+
+/* 聚焦环：高对比复古虚线框（L1） */
+html[data-skin="pixel"] *:focus-visible {
+  outline: 2px dashed var(--pixel-border) !important;
+  outline-offset: 2px !important;
+}
+
+/* 文本选中高亮：黑白反色（M5） */
+html[data-skin="pixel"] ::selection {
+  background-color: var(--pixel-invert-bg);
+  color: var(--pixel-invert-fg);
+}
+
+/* 底部版权次要文字可读性增强（M5） */
+html[data-skin="pixel"] p.text-gray-400 {
+  color: var(--pixel-text-muted) !important;
+}
+
+/* 数值、代码、按键与命令复制块统一像素等宽排版与边框（M5） */
+html[data-skin="pixel"] code,
+html[data-skin="pixel"] pre,
+html[data-skin="pixel"] kbd,
+html[data-skin="pixel"] .font-mono {
+  font-family: var(--pixel-mono-font) !important;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-skin="pixel"] pre,
+html[data-skin="pixel"] div.bg-default-100:has(> code),
+html[data-skin="pixel"] code.bg-default-100 {
+  border: 1.5px solid var(--pixel-border-muted) !important;
+  border-radius: 2px !important;
+}
+
+/* 移动端收敛像素偏移阴影，避免小屏边缘拥挤（M2） */
+@media (max-width: 640px) {
+  html[data-skin="pixel"] .bg-content1:not([role="dialog"]):not([data-slot="content"]):not([data-slot="wrapper"]),
+  html[data-skin="pixel"] [data-slot="wrapper"]:has(table) {
+    box-shadow: 3px 3px 0 0 var(--pixel-shadow) !important;
+  }
+
+  html[data-skin="pixel"] [role="dialog"],
+  html[data-skin="pixel"] [data-placement] > [data-slot="content"],
+  html[data-skin="pixel"] body > div:not(#root) [data-slot="content"]:not([data-slot="content"] [data-slot="content"]) {
+    box-shadow: 4px 4px 0 0 var(--pixel-shadow) !important;
+  }
+}
+
+/* 像素风格滚动条 */
+html[data-skin="pixel"] ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+html[data-skin="pixel"] ::-webkit-scrollbar-track {
+  background: var(--pixel-surface-alt);
+  border-left: 1px solid var(--pixel-border-subtle);
+}
+
+html[data-skin="pixel"] ::-webkit-scrollbar-thumb {
+  background: var(--pixel-border-muted);
+  border: 2px solid var(--pixel-surface-alt);
+  border-radius: 0;
+}
+
+html[data-skin="pixel"] ::-webkit-scrollbar-thumb:hover {
+  background: var(--pixel-border);
+}
+
+/* ==========================================================================
+   阶段 2：业务管理页像素黑白灰深化打磨（严格限定 html[data-skin="pixel"] 作用域）
+   ========================================================================== */
+
+/* 1. 全量清扫残余毛玻璃与大圆角（保留小状态圆点与加载圈） */
+html[data-skin="pixel"] .backdrop-blur,
+html[data-skin="pixel"] .backdrop-blur-md,
+html[data-skin="pixel"] .backdrop-blur-lg,
+html[data-skin="pixel"] .backdrop-blur-xl,
+html[data-skin="pixel"] .backdrop-blur-2xl,
+html[data-skin="pixel"] .backdrop-blur-3xl {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html[data-skin="pixel"] .rounded-xl:not(.animate-spin),
+html[data-skin="pixel"] .rounded-2xl:not(.animate-spin),
+html[data-skin="pixel"] .rounded-3xl:not(.animate-spin),
+html[data-skin="pixel"] .rounded-lg:not(.animate-spin),
+html[data-skin="pixel"] .rounded-md:not(.animate-spin) {
+  border-radius: 2px !important;
+}
+
+/* 2. 修复搜索框外层底色与表单变更警告边框 */
+html[data-skin="pixel"] [data-slot="base"]:has(> [data-slot="main-wrapper"] [data-slot="input-wrapper"]) {
+  background-color: transparent !important;
+}
+
+html[data-skin="pixel"] [data-slot="input-wrapper"].border-warning-300,
+html[data-skin="pixel"] [data-slot="trigger"].border-warning-300 {
+  border-color: #d97706 !important;
+}
+
+html[data-skin="pixel"].dark [data-slot="input-wrapper"].border-warning-300,
+html[data-skin="pixel"].dark [data-slot="trigger"].border-warning-300 {
+  border-color: #fbbf24 !important;
+}
+
+/* 3. 资源用量进度条正常态收口为黑白灰（保留过载 warning / danger 警示色） */
+html[data-skin="pixel"] [data-slot="indicator"].bg-success {
+  background-color: var(--pixel-invert-bg) !important;
+}
+
+/* 4. 业务卡片指标小块、内嵌面板与弹窗子卡片像素化 */
+html[data-skin="pixel"] .tms-metric-tile {
+  background-color: var(--pixel-surface-alt) !important;
+  border: 1px solid var(--pixel-border-muted) !important;
+  border-radius: 2px !important;
+  color: var(--pixel-text) !important;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-skin="pixel"] .tms-metric-tile [class*="text-primary"],
+html[data-skin="pixel"] .tms-metric-tile [class*="text-success"] {
+  color: var(--pixel-text-muted) !important;
+}
+
+html[data-skin="pixel"] .tms-metric-tile .font-mono {
+  color: var(--pixel-text) !important;
+}
+
+html[data-skin="pixel"] .tms-inline-panel {
+  background-color: var(--pixel-surface-alt) !important;
+  border: 1px solid var(--pixel-border-muted) !important;
+  border-radius: 2px !important;
+}
+
+html[data-skin="pixel"] .tms-subpanel {
+  background-color: var(--pixel-surface-alt) !important;
+  border: 1.5px solid var(--pixel-border-muted) !important;
+  border-radius: 2px !important;
+}
+
+html[data-skin="pixel"] .tms-subpanel-card {
+  background-color: var(--pixel-surface) !important;
+  border: 1px solid var(--pixel-border-muted) !important;
+  border-radius: 2px !important;
+}
+
+html[data-skin="pixel"] .tms-subpanel-card:hover {
+  border-color: var(--pixel-border) !important;
+}
+
+html[data-skin="pixel"] .tms-subpanel-featured {
+  background-color: var(--pixel-surface-alt) !important;
+  border: 2px solid var(--pixel-border) !important;
+  border-left-width: 4px !important;
+  border-radius: 2px !important;
+  box-shadow: none !important;
+}
+
+html[data-skin="pixel"] .bg-content1.tms-featured-card {
+  background-color: var(--pixel-surface-alt) !important;
+  border: 2px solid var(--pixel-border) !important;
+  border-left-width: 4px !important;
+  border-radius: 2px !important;
+  box-shadow: 4px 4px 0 0 var(--pixel-shadow) !important;
+}
+
+html[data-skin="pixel"] .tms-log-list {
+  background-color: var(--pixel-surface) !important;
+  border: 1px solid var(--pixel-border-muted) !important;
+  border-radius: 2px !important;
+}
+
+html[data-skin="pixel"] .tms-log-list > div + div {
+  border-top-color: var(--pixel-border-subtle) !important;
+}
+
+html[data-skin="pixel"] .tms-empty-dashed {
+  background-color: var(--pixel-surface) !important;
+  border: 2px dashed var(--pixel-border-muted) !important;
+  border-radius: 2px !important;
+}
+
+html[data-skin="pixel"] .tms-qr-box {
+  background-color: #ffffff !important;
+  border: 2px solid var(--pixel-border) !important;
+  border-radius: 2px !important;
+  box-shadow: 3px 3px 0 0 var(--pixel-shadow) !important;
+}
+
+html[data-skin="pixel"] .tms-role-badge {
+  border: 1px solid var(--pixel-border-muted) !important;
+}
+
+/* 弹窗内确认图标容器收口为黑白灰像素方框（保留内部语义图标色） */
+html[data-skin="pixel"] [role="dialog"] div.rounded-full[class*="items-center"][class*="justify-center"]:not(.animate-spin):not(.bg-success):not(.bg-danger) {
+  background-color: var(--pixel-surface-alt) !important;
+  border: 1.5px solid var(--pixel-border) !important;
+}
+
+/* 5. 克制可辨的状态语义色块（中性像素底 + 左侧 4px 语义强调边） */
+html[data-skin="pixel"] .tms-inline-alert-danger,
+html[data-skin="pixel"] .tms-result-danger,
+html[data-skin="pixel"] [role="dialog"] .bg-content1.tms-diag-card.border-danger,
+html[data-skin="pixel"] .bg-content1.tms-alert-card-danger {
+  background-color: var(--pixel-surface-alt) !important;
+  border: 1.5px solid var(--pixel-border-muted) !important;
+  border-left: 4px solid #dc2626 !important;
+  border-radius: 2px !important;
+}
+
+html[data-skin="pixel"].dark .tms-inline-alert-danger,
+html[data-skin="pixel"].dark .tms-result-danger,
+html[data-skin="pixel"].dark [role="dialog"] .bg-content1.tms-diag-card.border-danger,
+html[data-skin="pixel"].dark .bg-content1.tms-alert-card-danger {
+  border-left-color: #f87171 !important;
+}
+
+html[data-skin="pixel"] .tms-inline-alert-warning,
+html[data-skin="pixel"] .bg-content1.tms-alert-card-warning {
+  background-color: var(--pixel-surface-alt) !important;
+  border: 1.5px solid var(--pixel-border-muted) !important;
+  border-left: 4px solid #d97706 !important;
+  border-radius: 2px !important;
+}
+
+html[data-skin="pixel"].dark .tms-inline-alert-warning,
+html[data-skin="pixel"].dark .bg-content1.tms-alert-card-warning {
+  border-left-color: #fbbf24 !important;
+}
+
+html[data-skin="pixel"] .tms-result-success,
+html[data-skin="pixel"] [role="dialog"] .bg-content1.tms-diag-card.border-success {
+  background-color: var(--pixel-surface-alt) !important;
+  border: 1.5px solid var(--pixel-border-muted) !important;
+  border-left: 4px solid #16a34a !important;
+  border-radius: 2px !important;
+}
+
+html[data-skin="pixel"].dark .tms-result-success,
+html[data-skin="pixel"].dark [role="dialog"] .bg-content1.tms-diag-card.border-success {
+  border-left-color: #4ade80 !important;
+}
+
+/* 6. 表格与暗色可读性细节打磨（卡片内 removeWrapper 表格、弹窗内嵌表格与 Accordion） */
+html[data-skin="pixel"] .bg-content1 table {
+  border: 1px solid var(--pixel-border-muted);
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+html[data-skin="pixel"] .bg-content1 table th,
+html[data-skin="pixel"] .bg-content1 table td {
+  padding: 0.625rem 0.75rem;
+}
+
+html[data-skin="pixel"] [role="dialog"] [data-slot="wrapper"]:has(table) {
+  padding: 0 !important;
+  overflow: auto;
+}
+
+html[data-skin="pixel"].dark table .text-gray-600 {
+  color: var(--pixel-text-muted) !important;
+}
+
+html[data-skin="pixel"] .bg-content1 [data-slot="base"] .bg-content1 {
+  border: 1.5px solid var(--pixel-border-muted) !important;
+  box-shadow: none !important;
+}
+
+/* 7. 使用说明页决策树、结论条与链路图节点收口为像素黑白灰 */
+html[data-skin="pixel"] .tms-feature-chip {
+  background-color: var(--pixel-surface-alt) !important;
+  color: var(--pixel-text) !important;
+  border: 1px solid var(--pixel-border-muted) !important;
+  border-radius: 2px !important;
+}
+
+html[data-skin="pixel"] .tms-guide-branch {
+  background-color: var(--pixel-surface-alt) !important;
+  border: 1.5px solid var(--pixel-border-muted) !important;
+  border-radius: 2px !important;
+}
+
+html[data-skin="pixel"] .tms-guide-branch-accent {
+  border-left: 4px solid var(--pixel-border) !important;
+}
+
+html[data-skin="pixel"] .tms-guide-callout {
+  background-color: var(--pixel-surface) !important;
+  border: 1.5px solid var(--pixel-border) !important;
+  border-left-width: 4px !important;
+  border-radius: 2px !important;
+}
+
+html[data-skin="pixel"] .tms-guide-verdict {
+  background-color: var(--pixel-surface-alt) !important;
+  color: var(--pixel-text) !important;
+  border: 2px solid var(--pixel-border) !important;
+  border-left-width: 4px !important;
+  border-radius: 2px !important;
+  box-shadow: 3px 3px 0 0 var(--pixel-shadow) !important;
+}
+
+html[data-skin="pixel"] .tms-guide-hop {
+  background-color: var(--pixel-surface) !important;
+  color: var(--pixel-text) !important;
+  border: 1.5px solid var(--pixel-border) !important;
+  border-radius: 2px !important;
+  box-shadow: 2px 2px 0 0 var(--pixel-shadow) !important;
+}
+
+html[data-skin="pixel"] .tms-guide-arrow {
+  color: var(--pixel-text-muted) !important;
+}
+
+html[data-skin="pixel"] .tms-guide-done-hint {
+  color: var(--pixel-text) !important;
+  font-family: var(--pixel-mono-font);
+}
+
+html[data-skin="pixel"] .tms-guide-dot {
+  border-radius: 0 !important;
+  background-color: var(--pixel-invert-bg) !important;
+}
+
+/* ==========================================================================
+   现有经典皮肤（完整保留，互不干扰）
+   ========================================================================== */
+
+/* 深空紫蓝:深空底 + 左上紫光 + 右下蓝光;HeroUI 的主色/卡片色只在这套皮肤里改
+   (值是 HSL 三元组,HeroUI 用 hsl(var(--heroui-xxx)) 取),别的皮肤不受影响 */
+html.sanyue {
+  background:
+    radial-gradient(1100px 620px at 8% -12%, rgba(123, 92, 255, .26), transparent 62%),
+    radial-gradient(900px 560px at 100% 112%, rgba(79, 139, 255, .20), transparent 62%),
+    #05070e !important;
+  background-attachment: fixed !important;
+}
+html.sanyue.dark {
+  --heroui-background: 226.7 47.4% 3.7%;
+  --heroui-foreground: 225.9 63% 94.7%;
+  --heroui-content1: 225.7 48.8% 8.4%;
+  --heroui-content2: 224.3 46.9% 9.6%;
+  --heroui-content3: 224.5 43.7% 13.9%;
+  --heroui-content4: 224.6 41.9% 18.2%;
+  --heroui-primary: 251.4 100% 68%;
+  --heroui-primary-foreground: 0 0% 100%;
+  --heroui-secondary: 219.5 100% 65.5%;
+  --heroui-secondary-foreground: 0 0% 100%;
+  --heroui-focus: 251.4 100% 68%;
+  /* 深浅阶:紫色同明度下看着比蓝色暗得多,300 往上是拿来当字色的(如 dark:text-primary-300/400),
+     所以从 300 起直接拉到 75%+,不照搬 HeroUI 蓝色那套阶梯 */
+  --heroui-primary-50: 251.4 100% 10%;
+  --heroui-primary-100: 251.4 100% 18%;
+  --heroui-primary-200: 251.4 100% 28%;
+  --heroui-primary-300: 251.4 100% 75%;
+  --heroui-primary-400: 251.4 100% 78%;
+  --heroui-primary-500: 251.4 100% 82%;
+  --heroui-primary-600: 251.4 100% 86%;
+  --heroui-primary-700: 251.4 100% 90%;
+  --heroui-primary-800: 251.4 100% 94%;
+  --heroui-primary-900: 251.4 100% 97%;
+  --heroui-secondary-50: 219.5 100% 10%;
+  --heroui-secondary-100: 219.5 100% 18%;
+  --heroui-secondary-200: 219.5 100% 28%;
+  --heroui-secondary-300: 219.5 100% 75%;
+  --heroui-secondary-400: 219.5 100% 78%;
+  --heroui-secondary-500: 219.5 100% 82%;
+  --heroui-secondary-600: 219.5 100% 86%;
+  --heroui-secondary-700: 219.5 100% 90%;
+  --heroui-secondary-800: 219.5 100% 94%;
+  --heroui-secondary-900: 219.5 100% 97%;
+}
+
+html.aurora   { background: linear-gradient(135deg, #1f1c3d 0%, #302b63 45%, #7c3aed 100%) fixed !important; }
+html.mesh     { background: linear-gradient(135deg, #c2e9fb 0%, #e0c3fc 50%, #fbc2eb 100%) fixed !important; }
+html.deepsea  { background: linear-gradient(135deg, #04223b 0%, #0e3a5f 50%, #2196c9 100%) fixed !important; }
+html.sunrise  { background: linear-gradient(135deg, #ffd3a5 0%, #ffaa96 45%, #b4a0ff 100%) fixed !important; }
+html.cyber    { background: linear-gradient(135deg, #2a0a3a 0%, #ec4899 55%, #22d3ee 100%) fixed !important; }
+html.mint     { background: linear-gradient(135deg, #a7f3d0 0%, #bae6fd 100%) fixed !important; }
+html.midnight { background: linear-gradient(135deg, #0b0e14 0%, #111827 60%, #1f2937 100%) fixed !important; }
+html.clean    { background: linear-gradient(135deg, #f8fafc 0%, #eef2f7 60%, #e5e7eb 100%) fixed !important; }
+html.forest   { background: linear-gradient(135deg, #04231f 0%, #065f46 55%, #10b981 100%) fixed !important; }
+html.lava     { background: linear-gradient(135deg, #240a0a 0%, #b91c1c 55%, #f97316 100%) fixed !important; }
+html.sakura   { background: linear-gradient(135deg, #ffe4ef 0%, #fbcfe8 50%, #e9d5ff 100%) fixed !important; }
+html.grape    { background: linear-gradient(135deg, #1e1030 0%, #6d28d9 55%, #db2777 100%) fixed !important; }
+html.sand     { background: linear-gradient(135deg, #fef3e2 0%, #fde8c8 55%, #f5d0a9 100%) fixed !important; }
+html.steel    { background: linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #475569 100%) fixed !important; }
