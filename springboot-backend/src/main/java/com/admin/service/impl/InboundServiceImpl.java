@@ -25,6 +25,8 @@ import com.admin.mapper.TunnelMapper;
 import com.admin.mapper.UserMapper;
 import com.admin.service.ForwardService;
 import com.admin.service.InboundService;
+import com.admin.service.packagegroup.PackageGroupStore;
+import com.admin.service.packagegroup.PackageGroupStore.LineKey;
 import com.admin.service.SpeedLimitService;
 import com.admin.service.TunnelService;
 import com.alibaba.fastjson.JSON;
@@ -38,6 +40,8 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Set;
 import java.util.Map;
 import java.util.UUID;
 
@@ -50,6 +54,9 @@ import java.util.UUID;
  */
 @Service
 public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> implements InboundService {
+
+    @javax.annotation.Resource
+    private PackageGroupStore packageGroupStore;
 
     private static final int TUNNEL_TYPE_PORT_FORWARD = 1;
     private static final int SINGBOX_LISTEN_BASE = 40000;
@@ -368,6 +375,12 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
 
     @Override
     public R deleteInboundsByNode(Long nodeId, Boolean relay, Long landingId) {
+        synchronized (packageGroupStore == null ? this : packageGroupStore) {
+            return deleteInboundsAndGrants(nodeId, relay, landingId);
+        }
+    }
+
+    private R deleteInboundsAndGrants(Long nodeId, Boolean relay, Long landingId) {
         // 只清该机的目标组:relay=true 清某落地的中转协议;否则清直连协议。避免从直连卡把中转也删了。
         QueryWrapper<Inbound> qw = new QueryWrapper<Inbound>().eq("node_id", nodeId);
         if (Boolean.TRUE.equals(relay)) {
@@ -381,6 +394,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         }
         List<Inbound> inbounds = this.list(qw);
         if (inbounds == null || inbounds.isEmpty()) {
+            if (packageGroupStore != null) packageGroupStore.deleteInbounds(nodeId, Boolean.TRUE.equals(relay), landingId);
             return R.ok();
         }
         List<String> failed = new java.util.ArrayList<>();
@@ -406,6 +420,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         if (!failed.isEmpty()) {
             return R.err(String.join("\n", failed));
         }
+        if (packageGroupStore != null) packageGroupStore.deleteInbounds(nodeId, Boolean.TRUE.equals(relay), landingId);
         return R.ok();
     }
 
@@ -419,11 +434,16 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
      * 只有节点在线、gost 回了 not found 以外的明确错误才拒绝;not found 由 deleteForward 当成功处理。
      */
     private String deleteForwardOrReason(Long forwardId) {
+        return deleteForwardOrReason(forwardId, false);
+    }
+
+    private String deleteForwardOrReason(Long forwardId, boolean packageSync) {
         if (forwardMapper.selectById(forwardId) == null) {
             return null;
         }
         try {
-            R r = forwardService.deleteForward(forwardId);
+            R r = packageSync ? forwardService.deleteForwardAsSystem(forwardId)
+                    : forwardService.deleteForward(forwardId);
             if (r != null && r.getCode() == 0) {
                 return null;
             }
@@ -483,6 +503,12 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
 
     @Override
     public R deleteInbound(Long id) {
+        synchronized (packageGroupStore == null ? this : packageGroupStore) {
+            return deleteInboundAndGrants(id);
+        }
+    }
+
+    private R deleteInboundAndGrants(Long id) {
         Inbound in = this.getById(id);
         if (in == null) {
             // 【已经没了 = 删成功】调用方要的结果是"这条不在了",而它已经不在了。
@@ -504,6 +530,9 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
                 }
             }
             inboundUserMapper.deleteById(u.getId());
+            if (packageGroupStore != null) {
+                packageGroupStore.removeManualProtocol(u.getUserId(), LineKey.of(in.getNodeId(), in.getLandingId()), id);
+            }
             removedUsers.add(u.getUserId());
         }
         if (!failed.isEmpty()) {
@@ -517,6 +546,15 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             return R.err("有 " + failed.size() + " 条转发没删掉,协议先保留,请稍后重试:" + String.join(";", failed));
         }
         this.removeById(id);
+        if (packageGroupStore != null) {
+            Long landingId = in.getLandingId();
+            QueryWrapper<Inbound> remaining = new QueryWrapper<Inbound>().eq("node_id", in.getNodeId());
+            if (landingId == null) remaining.isNull("landing_id");
+            else remaining.eq("landing_id", landingId);
+            if (baseMapper.selectCount(remaining) == 0) {
+                packageGroupStore.deleteInbounds(in.getNodeId(), landingId != null, landingId);
+            }
+        }
         nodeNameStore.deleteInbound(id); // 吞异常,不影响删除
         // 和取消分配同一个口径:这是车友在这条线路上最后一个协议 → 线路别名也清掉
         // (清空某机器的协议走 deleteInboundsByNode → 逐条进这里,一样覆盖)
@@ -529,6 +567,12 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
 
     @Override
     public R assignUser(InboundUserDto dto) {
+        synchronized (packageGroupStore == null ? this : packageGroupStore) {
+            return assignManualProtocol(dto);
+        }
+    }
+
+    private R assignManualProtocol(InboundUserDto dto) {
         Inbound in = this.getById(dto.getInboundId());
         if (in == null) {
             return R.err("入站不存在");
@@ -553,6 +597,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             existed = null;
         }
         if (existed != null) {
+            recordManualGrant(user.getId(), in);
             // 若前次分配时因节点瞬断未能把 UUID 推入 sing-box，重试分配时若节点在线则自动补推
             if (com.admin.common.utils.WebSocketServer.isNodeOnline(node.getId())) {
                 R syncRes = pushNodeSingbox(node.getId());
@@ -622,6 +667,8 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         iu.setCreatedTime(System.currentTimeMillis());
         inboundUserMapper.insert(iu);
 
+        recordManualGrant(user.getId(), in);
+
         // 6. 重推 sing-box 配置(users 里加上这个 uuid)
         R push = pushNodeSingbox(node.getId());
         if (push.getCode() != 0) {
@@ -642,6 +689,19 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
 
     @Override
     public R assignAllToUser(InboundUserDto dto) {
+        synchronized (packageGroupStore == null ? this : packageGroupStore) {
+            return assignManualLine(dto);
+        }
+    }
+
+    private void recordManualGrant(Long userId, Inbound in) {
+        if (packageGroupStore != null) {
+            packageGroupStore.recordManual(userId, LineKey.of(in.getNodeId(), in.getLandingId()), List.of(in.getId()),
+                    lineInboundUsers(userId, in.getNodeId(), in.getLandingId()).stream().map(InboundUser::getInboundId).toList());
+        }
+    }
+
+    private R assignManualLine(InboundUserDto dto) {
         User user = userMapper.selectById(dto.getUserId());
         if (user == null) {
             return R.err("用户不存在");
@@ -708,6 +768,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
                 existed = null;
             }
             if (existed != null) {
+                recordManualGrant(user.getId(), in);
                 skipped++;
                 if (in.getNodeId() != null && DIRTY_SINGBOX_NODES.contains(in.getNodeId())
                         && com.admin.common.utils.WebSocketServer.isNodeOnline(in.getNodeId())) {
@@ -783,6 +844,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
                 skipped++;
                 continue;
             }
+            recordManualGrant(user.getId(), in);
             affectedNodes.add(node.getId());
             assigned++;
         }
@@ -826,6 +888,11 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
 
     private R assignOneNoPush(Inbound in, Node node, User user, Integer limiterName, Long expTime, String subToken,
                               java.util.Set<Integer> knownBusyPorts) {
+        return assignOneNoPush(in, node, user, limiterName, expTime, subToken, knownBusyPorts, null);
+    }
+
+    private R assignOneNoPush(Inbound in, Node node, User user, Integer limiterName, Long expTime,
+                              String subToken, java.util.Set<Integer> knownBusyPorts, InboundUser existing) {
         Tunnel tunnel = ensurePortForwardTunnel(node.getId());
         if (tunnel == null) {
             return R.err("创建入站转发隧道失败");
@@ -844,16 +911,20 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             return R.err("建转发失败:" + fr.getMsg());
         }
         Forward forward = (Forward) fr.getData();
-        InboundUser iu = new InboundUser();
-        iu.setInboundId(in.getId());
-        iu.setUserId(user.getId());
-        iu.setUuid(uuid);
-        iu.setPassword(password);
-        iu.setSubToken(subToken);
+        InboundUser iu = existing == null ? new InboundUser() : existing;
         iu.setGostForwardId(forward.getId());
-        iu.setStatus(1);
-        iu.setCreatedTime(System.currentTimeMillis());
-        inboundUserMapper.insert(iu);
+        if (existing == null) {
+            iu.setInboundId(in.getId());
+            iu.setUserId(user.getId());
+            iu.setUuid(uuid);
+            iu.setPassword(password);
+            iu.setSubToken(subToken);
+            iu.setStatus(1);
+            iu.setCreatedTime(System.currentTimeMillis());
+            inboundUserMapper.insert(iu);
+        } else {
+            inboundUserMapper.updateById(iu);
+        }
         return R.ok(iu);
     }
 
@@ -1499,6 +1570,8 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             empty.put("socksNodes", socksNodes);
             return R.ok(empty);
         }
+        PackageGroupStore.SourceView packageSources = packageGroupStore == null ? null
+                : packageGroupStore.sources(List.of(userId), System.currentTimeMillis());
         List<InboundUser> ius = inboundUserMapper.selectList(new QueryWrapper<InboundUser>().eq("user_id", userId));
         // 按【线路】= 机器 × 落地组 分组:同一台机器的直连、每个落地各算一条订阅
         java.util.Map<String, java.util.List<InboundUser>> byLine = new java.util.LinkedHashMap<>();
@@ -1639,6 +1712,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             line.put("protocolCount", count);
             line.put("protocols", lineProtocols);
             line.put("subToken", token);
+            if (packageSources != null) packageSources.line(userId, nodeId, landingId).addTo(line, true);
             lines.add(line);
         }
         // 返回结构从「数组」变成「对象」是为了带上聚合订阅 token。
@@ -1646,6 +1720,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         JSONObject result = new JSONObject();
         result.put("lines", lines);
         result.put("socksNodes", socksNodes);
+        if (packageSources != null) result.put("packageGroups", packageSources.groups().getOrDefault(userId, List.of()));
         // 【为什么不再要求 lines 非空】原来只有存在协议线路时才发聚合 token。
         // 现在转发也进聚合订阅了 —— 一个只分到转发、没分协议的车友照样需要这条 URL,
         // 拿不到就只能一条条发链接,等于白做。
@@ -1711,11 +1786,23 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
                         : reason.equals("no_active_assignment") ? "请联系管理员重新启用线路协议分配。"
                         : reason.equals("no_output_protocol") ? "线路已分配的协议不支持通用聚合订阅；SOCKS/HTTP/HTTPS 通过独立卡片提供。"
                         : "请联系管理员检查并恢复该线路。原因是手动停用或记录状态未明时，请由管理员确认。" );
+                if (packageSources != null) {
+                    var sources = packageSources.line(userId, nodeId, landingId);
+                    sources.addTo(diagnostic, true);
+                    if (sources.packageBlockedReason() != null && !reasonIsAccount(reason)) {
+                        diagnostic.put("recoveryHint", "package_expired".equals(sources.packageBlockedReason())
+                                ? "套餐已到期，请联系管理员续费。" : "套餐线路已暂停，请联系管理员检查绑定状态。");
+                    }
+                }
                 diagnostics.add(diagnostic);
             }
             result.put("lineDiagnostics", diagnostics);
         }
         return R.ok(result);
+    }
+
+    private static boolean reasonIsAccount(String reason) {
+        return reason != null && reason.startsWith("account_");
     }
 
     /** 只读:取这条线路的记录(没有返回 null) */
@@ -1821,9 +1908,23 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
 
     @Override
     public R unassignUser(Long inboundUserId) {
+        synchronized (packageGroupStore == null ? this : packageGroupStore) {
+            return unassignProtocol(inboundUserId);
+        }
+    }
+
+    private R unassignProtocol(Long inboundUserId) {
         InboundUser iu = inboundUserMapper.selectById(inboundUserId);
         if (iu == null) {
             return R.err("记录不存在");
+        }
+        Inbound in = this.getById(iu.getInboundId());
+        if (in != null && packageGroupStore != null) {
+            List<String> packages = packageGroupStore.activePackageProtocolNames(iu.getUserId(),
+                    LineKey.of(in.getNodeId(), in.getLandingId()), in.getProtocol(), System.currentTimeMillis());
+            if (!packages.isEmpty()) {
+                return R.err("该协议仍由套餐授予：" + String.join("、", packages) + "，请先修改套餐线路或绑定");
+            }
         }
         if (iu.getGostForwardId() != null) {
             String reason = deleteForwardOrReason(iu.getGostForwardId());
@@ -1833,8 +1934,10 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         }
         inboundUserMapper.deleteById(inboundUserId);
         nodeNameStore.deleteUserInbound(iu.getUserId(), iu.getInboundId());
-        Inbound in = this.getById(iu.getInboundId());
         if (in != null) {
+            if (packageGroupStore != null) {
+                packageGroupStore.removeManualProtocol(iu.getUserId(), LineKey.of(in.getNodeId(), in.getLandingId()), in.getId());
+            }
             clearLineAliasIfEmpty(iu.getUserId(), in.getNodeId(), in.getLandingId());
             pushNodeSingbox(in.getNodeId());
         }
@@ -1873,6 +1976,12 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
      */
     @Override
     public R updateLine(Long userId, Long nodeId, Long landingId, Long flowGb, Long expTime, Integer speedId) {
+        synchronized (packageGroupStore == null ? this : packageGroupStore) {
+            return updateManualLine(userId, nodeId, landingId, flowGb, expTime, speedId);
+        }
+    }
+
+    private R updateManualLine(Long userId, Long nodeId, Long landingId, Long flowGb, Long expTime, Integer speedId) {
         if (userId == null || nodeId == null) {
             return R.err("参数不全");
         }
@@ -1880,7 +1989,15 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         if (line == null) {
             return R.err("线路不存在");
         }
+        if (packageGroupStore != null && !packageGroupStore.sources(List.of(userId), System.currentTimeMillis())
+                .line(userId, nodeId, landingId).hasManualGrant()) {
+            return R.err("该线路由套餐管理，请在套餐绑定中调整到期时间、流量或限速");
+        }
         List<InboundUser> ius = lineInboundUsers(userId, nodeId, landingId);
+        if (packageGroupStore != null) {
+            ius = ius.stream().filter(iu -> !Integer.valueOf(0).equals(iu.getStatus())
+                    || !packageGroupStore.ownsProtocol(userId, LineKey.of(nodeId, landingId), iu.getInboundId())).toList();
+        }
         if (ius.isEmpty()) {
             return R.err("这条线路下没有协议,先去「分配协议」");
         }
@@ -1999,6 +2116,12 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
 
     @Override
     public R setLineStatus(Long userId, Long nodeId, Long landingId, Integer status) {
+        synchronized (packageGroupStore == null ? this : packageGroupStore) {
+            return setManualLineStatus(userId, nodeId, landingId, status);
+        }
+    }
+
+    private R setManualLineStatus(Long userId, Long nodeId, Long landingId, Integer status) {
         if (userId == null || nodeId == null || status == null) {
             return R.err("参数不全");
         }
@@ -2010,6 +2133,10 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         long now = System.currentTimeMillis();
         // 启用线路前先校验线路自身是否已到期或流量耗尽，防止仅改线路开关而底层转发拒绝恢复导致状态不一致
         if (status != 0) {
+            if (packageGroupStore != null && packageGroupStore.sources(List.of(userId), now)
+                    .line(userId, nodeId, landingId).packageBlockedReason() != null) {
+                return R.err("该套餐线路已暂停，请先续费或启用套餐绑定");
+            }
             if (line.getExpTime() != null && line.getExpTime() > 0 && line.getExpTime() <= now) {
                 return R.err("该线路已到期，请先续期后再启用");
             }
@@ -2035,6 +2162,10 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
 
         for (InboundUser iu : ius) {
             if (iu.getGostForwardId() == null) {
+                continue;
+            }
+            if (status != 0 && Integer.valueOf(0).equals(iu.getStatus()) && packageGroupStore != null
+                    && packageGroupStore.ownsProtocol(userId, LineKey.of(nodeId, landingId), iu.getInboundId())) {
                 continue;
             }
             try {
@@ -2063,11 +2194,24 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
      */
     @Override
     public R deleteLine(Long userId, Long nodeId, Long landingId) {
+        synchronized (packageGroupStore == null ? this : packageGroupStore) {
+            if (packageGroupStore != null && userId != null && nodeId != null) {
+                var origins = packageGroupStore.sources(List.of(userId), System.currentTimeMillis())
+                        .line(userId, nodeId, landingId);
+                if (origins.activePackage()) {
+                    return R.err("该线路仍由套餐授予：" + String.join("、", origins.grantedByPackages()) + "，请先修改套餐绑定");
+                }
+            }
+            return deleteLine(userId, nodeId, landingId, false);
+        }
+    }
+
+    private R deleteLine(Long userId, Long nodeId, Long landingId, boolean packageSync) {
         if (userId == null || nodeId == null) {
             return R.err("参数不全");
         }
         List<InboundUser> ius = lineInboundUsers(userId, nodeId, landingId);
-        if (ius.isEmpty()) {
+        if (ius.isEmpty() && !packageSync) {
             return R.err("线路不存在");
         }
         List<String> failed = new java.util.ArrayList<>();
@@ -2075,7 +2219,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             if (iu.getGostForwardId() != null) {
                 // 转发早就被手工删了 → deleteForwardOrReason 视为已删,照常清分配记录。
                 // 节点离线/超时照删(见 deleteForwardOrReason);节点在线、gost 明确报错 → 这条分配保留,别的继续清,最后如实报失败。
-                String reason = deleteForwardOrReason(iu.getGostForwardId());
+                String reason = deleteForwardOrReason(iu.getGostForwardId(), packageSync);
                 if (reason != null) {
                     log.warn("删除转发[" + iu.getGostForwardId() + "]失败,保留分配记录: " + reason);
                     failed.add("转发[" + iu.getGostForwardId() + "]" + reason);
@@ -2085,7 +2229,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             inboundUserMapper.deleteById(iu.getId());
         }
         if (!failed.isEmpty()) {
-            if (failed.size() < ius.size()) {
+            if (!packageSync && failed.size() < ius.size()) {
                 pushNodeSingbox(nodeId);
             }
             return R.err("有 " + failed.size() + " 条转发没删掉,线路先保留,请稍后重试:" + String.join(";", failed));
@@ -2099,7 +2243,10 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         for (InboundUser iu : ius) {
             nodeNameStore.deleteUserInbound(userId, iu.getInboundId());
         }
-        pushNodeSingbox(nodeId);
+        if (!packageSync) {
+            if (packageGroupStore != null) packageGroupStore.clearLine(userId, nodeId, landingId);
+            pushNodeSingbox(nodeId);
+        }
         return R.ok();
     }
 
@@ -2400,6 +2547,188 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             DIRTY_SINGBOX_NODES.remove(nodeId);
         }
         return R.ok();
+    }
+
+    public record PortCapacity(int used, int available) {}
+
+    public PortCapacity packagePortCapacity(long nodeId) {
+        return packagePortCapacity(nodeId, Set.of());
+    }
+
+    private PortCapacity packagePortCapacity(long nodeId, Set<Integer> busyPorts) {
+        Set<Integer> used = collectNodeUsedPorts(nodeId);
+        used.addAll(busyPorts);
+        int[] bounds = resolveHybridPortBounds(nodeId);
+        int occupied = (int) used.stream().filter(p -> p >= bounds[2] && p <= bounds[3]).count();
+        return new PortCapacity(occupied, bounds[3] - bounds[2] + 1 - occupied);
+    }
+
+    public record PackageLineSnapshot(InboundLine line, Map<Long, InboundUser> assignments, Map<Long, Forward> forwards) {
+        public boolean exists() {
+            return line != null || !assignments.isEmpty();
+        }
+
+        Forward forward(InboundUser assignment) {
+            return assignment.getGostForwardId() == null ? null : forwards.get(assignment.getGostForwardId());
+        }
+    }
+
+    public PackageLineSnapshot packageLineSnapshot(long userId, LineKey key) {
+        Long landingId = key.inboundLandingId();
+        List<InboundUser> assignments = lineInboundUsers(userId, key.nodeId(), landingId);
+        Map<Long, InboundUser> byInbound = new LinkedHashMap<>();
+        assignments.forEach(iu -> byInbound.putIfAbsent(iu.getInboundId(), iu));
+        return new PackageLineSnapshot(getLine(userId, key.nodeId(), landingId), byInbound,
+                preloadForwardsForUsers(assignments));
+    }
+
+    /**
+     * 对账只补缺失协议，已有的凭据、订阅和公网端口原地保留。
+     * 套餐调用方按节点持有批次并统一下发 sing-box。
+     */
+    public R applyPackageLine(User user, Node node, LineKey key, PackageLineSnapshot snapshot,
+                              List<Inbound> desired, Set<Long> manualInbounds, boolean manual, boolean active,
+                              boolean delete, long expTime, long flow, Integer limiter, boolean online,
+                              Set<Integer> busyPorts) {
+        long now = System.currentTimeMillis();
+        InboundLine line = snapshot.line();
+        boolean changed = !active && !manual && line != null
+                && writePackageLine(line, 0, line.getExpTime(), line.getFlow(), now);
+        if (!online) {
+            return R.err("节点离线，线路待同步");
+        }
+        if (delete && !active && !manual) {
+            return deleteLine(user.getId(), key.nodeId(), key.inboundLandingId(), true);
+        }
+
+        Map<Long, InboundUser> byInbound = snapshot.assignments();
+        Set<Long> desiredIds = desired.stream().map(Inbound::getId).collect(java.util.stream.Collectors.toSet());
+        int needed = (int) desired.stream().filter(in -> {
+            InboundUser iu = byInbound.get(in.getId());
+            return iu == null || snapshot.forward(iu) == null;
+        }).count();
+        List<String> errors = new java.util.ArrayList<>();
+        if (needed > 0) {
+            int free = packagePortCapacity(node.getId(), busyPorts).available();
+            if (needed > free) {
+                String error = "公网端口不足，需要 " + needed + " 个，剩余 " + free + " 个";
+                if (!snapshot.exists()) return R.err(error);
+                errors.add(error);
+            }
+        }
+
+        boolean canAllocate = errors.isEmpty();
+        if (active && (line == null || line.getSubToken() == null || line.getSubToken().isBlank())) {
+            line = getOrCreateLine(user.getId(), key.nodeId(), key.inboundLandingId(), manual ? null : flow,
+                    manual ? null : expTime);
+            changed = true;
+        }
+
+        long used = snapshot.forwards().values().stream().mapToLong(f ->
+                java.util.Objects.requireNonNullElse(f.getInFlow(), 0L)
+                        + java.util.Objects.requireNonNullElse(f.getOutFlow(), 0L)).sum();
+        Long effectiveFlow = manual && line != null ? line.getFlow() : Long.valueOf(flow);
+        boolean accountBlocked = com.admin.common.utils.AccountLimits.accountBlocked(user, now);
+        boolean lineEnabled = manual
+                ? line == null || (Integer.valueOf(1).equals(line.getStatus())
+                    && !com.admin.common.utils.AccountLimits.expired(line.getExpTime(), now)
+                    && !com.admin.common.utils.AccountLimits.lineDepleted(effectiveFlow, used))
+                : active && !com.admin.common.utils.AccountLimits.lineDepleted(effectiveFlow, used);
+        if (!manual && active) {
+            changed |= writePackageLine(line, lineEnabled ? 1 : 0, expTime, flow, now);
+        }
+
+        for (InboundUser iu : byInbound.values()) {
+            if (manualInbounds.contains(iu.getInboundId())) continue;
+            boolean selected = desiredIds.contains(iu.getInboundId());
+            // 整线暂停保留协议开关，便于节点用户列表和到期诊断显示原有分配。
+            if ((active || manual) && !java.util.Objects.equals(iu.getStatus(), selected ? 1 : 0)) {
+                iu.setStatus(selected ? 1 : 0);
+                inboundUserMapper.updateById(iu);
+                changed = true;
+            }
+            Forward forward = snapshot.forward(iu);
+            if (forward != null) {
+                changed |= applyPackageForward(user, forward, selected, lineEnabled, accountBlocked, expTime, limiter, now, errors);
+            }
+        }
+        for (Inbound in : canAllocate ? desired : List.<Inbound>of()) {
+            InboundUser existing = byInbound.get(in.getId());
+            if (existing != null && (manualInbounds.contains(in.getId()) || snapshot.forward(existing) != null)) continue;
+            R result = assignOneNoPush(in, node, user, limiter, expTime, line.getSubToken(), busyPorts, existing);
+            if (result.getCode() != 0) {
+                errors.add(in.getProtocol() + "：" + result.getMsg());
+                continue;
+            }
+            changed = true;
+            InboundUser assignment = (InboundUser) result.getData();
+            if (lineEnabled && !accountBlocked) continue;
+            Forward forward = forwardMapper.selectById(assignment.getGostForwardId());
+            if (forward != null) {
+                applyPackageForward(user, forward, true, lineEnabled, accountBlocked, expTime, limiter, now, errors);
+            }
+        }
+        return errors.isEmpty() ? R.ok(changed) : R.err(String.join("；", errors));
+    }
+
+    private boolean writePackageLine(InboundLine line, int status, Long expTime, Long flow, long now) {
+        if (java.util.Objects.equals(line.getStatus(), status) && java.util.Objects.equals(line.getExpTime(), expTime)
+                && java.util.Objects.equals(line.getFlow(), flow)) return false;
+        inboundLineMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<InboundLine>()
+                .eq("id", line.getId()).set("status", status).set("exp_time", expTime)
+                .set("flow", flow).set("updated_time", now));
+        return true;
+    }
+
+    private boolean applyPackageForward(User user, Forward f, boolean selected, boolean lineEnabled, boolean accountBlocked,
+                                     long expTime, Integer limiter, long now, List<String> errors) {
+        boolean run = selected && lineEnabled && !accountBlocked;
+        boolean paused = Integer.valueOf(0).equals(f.getStatus());
+        boolean speedChanged = !java.util.Objects.equals(f.getSpeedId(), limiter);
+        boolean expiryChanged = !java.util.Objects.equals(f.getExpTime(), expTime);
+        if (!run) {
+            if (!paused) {
+                R result = forwardService.pauseForwardAsSystem(f.getId());
+                if (result.getCode() != 0) {
+                    errors.add("暂停转发 " + f.getId() + " 失败：" + result.getMsg());
+                    return false;
+                }
+            }
+            if (accountPauseStore != null) {
+                if (accountBlocked && selected && lineEnabled) {
+                    accountPauseStore.record(f, accountBlockReason(user, now));
+                } else {
+                    accountPauseStore.remove(f.getId());
+                }
+            }
+            if (selected && (expiryChanged || speedChanged)) {
+                forwardMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Forward>()
+                        .eq("id", f.getId()).set("exp_time", expTime).set("speed_id", limiter).set("updated_time", now));
+                return true;
+            }
+            return !paused;
+        }
+        if (!Integer.valueOf(1).equals(f.getStatus()) || speedChanged) {
+            f.setSpeedId(limiter);
+            f.setExpTime(expTime);
+            f.setStatus(1);
+            R result = forwardService.repushPackageForward(f);
+            if (result.getCode() != 0) {
+                errors.add("下发转发 " + f.getId() + " 失败：" + result.getMsg());
+                return false;
+            }
+            forwardMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Forward>()
+                    .eq("id", f.getId()).set("speed_id", limiter).set("exp_time", expTime)
+                    .set("status", 1).set("updated_time", now));
+            if (accountPauseStore != null) accountPauseStore.remove(f.getId());
+            return true;
+        }
+        if (expiryChanged) {
+            forwardMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Forward>()
+                    .eq("id", f.getId()).set("exp_time", expTime).set("updated_time", now));
+            return true;
+        }
+        return false;
     }
 
     /** 收集该节点上已被 Inbound(listenPort) 与 Forward(inPort / outPort) 占用的全部端口 */
@@ -2799,6 +3128,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
 
     @Override
     public R getNodeUsers(Long nodeId, Long landingId) {
+        if (Long.valueOf(0).equals(landingId)) landingId = null;
         if (nodeId == null) {
             return R.err("缺少节点ID");
         }
@@ -2837,6 +3167,8 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         java.util.Map<Long, Forward> forwardCache = preloadForwardsForUsers(ius);
         java.util.Map<Long, User> userCache = preloadUsersByIds(byUser.keySet());
         java.util.Map<Long, InboundLine> lineByUser = preloadNodeLines(nodeId, landingId);
+        PackageGroupStore.SourceView packageSources = packageGroupStore == null ? null
+                : packageGroupStore.sources(byUser.keySet(), System.currentTimeMillis());
         String host = linkHost(node);
         com.alibaba.fastjson.JSONArray result = new com.alibaba.fastjson.JSONArray();
         for (java.util.Map.Entry<Long, List<InboundUser>> entry : byUser.entrySet()) {
@@ -2917,6 +3249,7 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             item.put("protocolCount", protocols.size());
             item.put("protocols", protocols);
             item.put("socksNodes", socksNodes);
+            if (packageSources != null) packageSources.line(uid, nodeId, landingId).addTo(item, false);
             result.add(item);
         }
         return R.ok(result);

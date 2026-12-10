@@ -195,6 +195,9 @@ public class ResetFlowAsync {
         }
     }
 
+    @Resource
+    private com.admin.service.packagegroup.PackageGroupStore packageGroupStore;
+
     /**
      * 重置某车友【协议/中转线路】的用量。
      * 线路已用量是实时汇总该线路各转发的 in_flow+out_flow 算出来的,所以必须把这些
@@ -216,8 +219,13 @@ public class ResetFlowAsync {
             //    结果是界面显示正常、实际连不上。现在只认跑满的。
             List<Long> depletedLineIds = new java.util.ArrayList<>();
             java.util.Map<String, List<Forward>> byLine = accountLineResume.lineForwards(user.getId());
+            var packageSources = packageGroupStore == null ? null : packageGroupStore.sources(List.of(user.getId()), now);
             for (InboundLine line : inboundLineMapper.selectList(new QueryWrapper<InboundLine>()
                     .eq("user_id", user.getId()).eq("status", 0))) {
+                if (packageSources != null
+                        && packageSources.line(user.getId(), line.getNodeId(), line.getLandingId()).packageBlockedReason() != null) {
+                    continue;
+                }
                 if (AccountLimits.expired(line.getExpTime(), now)) {
                     continue;
                 }

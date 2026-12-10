@@ -29,9 +29,18 @@ import toast from 'react-hot-toast';
 import { QuanxPermission, QuanxSubscription } from '@/components/quanx-subscription';
 import { SocksNodesSection, SocksNodeItem } from '@/components/socks-nodes-card';
 import { SubAccessLogsPanel } from '@/components/sub-access-logs-panel';
-import { mergeSubscriptionLineDiagnostics, subscriptionLineKey } from '@/utils/subscription-line-diagnostics';
-
-const diagnosticReasonLabel = (reason: string | null) => reason === 'account_expired' ? '账号已到期。' : reason === 'account_disabled' ? '账号已停用。' : reason === 'account_quota' ? '账号总流量已用完。' : reason === 'line_expired' ? '线路已到期。' : reason === 'line_quota' ? '线路流量额度已用完。' : reason === 'line_stopped' ? '线路已停用。' : reason === 'no_active_assignment' ? '没有启用的协议分配。' : '没有可输出到通用聚合订阅的协议。';
+import {
+  getSubscriptionDiagnosticReasonLabel,
+  mergeSubscriptionLineDiagnostics,
+  subscriptionLineKey,
+} from '@/utils/subscription-line-diagnostics';
+import {
+  formatPackageExpTime,
+  getLinePackageGrantWarning,
+  getPackageExpiryMeta,
+  getSyncStatusMeta,
+} from '@/utils/package-group';
+import { UserPackageGroupsModal } from '@/components/package-group/user-package-groups-modal';
 import { 
   User, 
   UserForm, 
@@ -39,7 +48,9 @@ import {
   UserTunnelForm, 
   Tunnel, 
   SpeedLimit, 
-  Pagination as PaginationType 
+  Pagination as PaginationType,
+  UserPackageBadge,
+  UserSubscriptionPackageGroup
 } from '@/types';
 import {
   getAllUsers,
@@ -61,7 +72,8 @@ import {
   resetSubToken,
   resetSocksPassword,
   getNodeList,
-  setUserManagedNodes
+  setUserManagedNodes,
+  getUserPackageBadges
 } from '@/api';
 import { copyTextToClipboard } from '@/utils/clipboard';
 import { SubQrToggle } from '@/components/sub-qr';
@@ -331,11 +343,16 @@ export default function UserPage() {
   const [subLineDiagnostics, setSubLineDiagnostics] = useState<any[] | null>(null);
   const subDiagnosticRows = mergeSubscriptionLineDiagnostics(subLines, subLineDiagnostics);
   const [subSocksNodes, setSubSocksNodes] = useState<SocksNodeItem[]>([]);
+  const [subPackageGroups, setSubPackageGroups] = useState<UserSubscriptionPackageGroup[]>([]);
   const [subAllToken, setSubAllToken] = useState<string>('');
   const [subQuantumultXEnabled, setSubQuantumultXEnabled] = useState<boolean>(false);
   const [subUserName, setSubUserName] = useState<string>('');
   // 订阅链接开头:设了「订阅地址(给车友的)」就用它,没设 = 网页地址(和以前一样)。打开弹窗前先取好
   const [subBase, setSubBase] = useState<string>(window.location.origin);
+
+  // 套餐小组联动状态
+  const [userPackageBadges, setUserPackageBadges] = useState<Record<string, UserPackageBadge[]>>({});
+  const [pkgModalUser, setPkgModalUser] = useState<User | null>(null);
 
   // 节点管理权限分配模态框（让指定用户管理特定节点）
   const { isOpen: isNodePermOpen, onOpen: onNodePermOpen, onClose: onNodePermClose } = useDisclosure();
@@ -399,10 +416,12 @@ export default function UserPage() {
       const d: any = res.code === 0 ? res.data : null;
       const lines = Array.isArray(d) ? d : (d?.lines || []);
       const socksNodes: SocksNodeItem[] = !Array.isArray(d) && Array.isArray(d?.socksNodes) ? d.socksNodes : [];
+      const packageGroups: UserSubscriptionPackageGroup[] =
+        !Array.isArray(d) && Array.isArray(d?.packageGroups) ? d.packageGroups : [];
       setSubAllToken(!Array.isArray(d) && d?.allSubToken ? d.allSubToken : '');
       setSubQuantumultXEnabled(!Array.isArray(d) && d?.quantumultXEnabled === true);
       const diagnostics = !Array.isArray(d) && Array.isArray(d?.lineDiagnostics) ? d.lineDiagnostics : [];
-      if (!lines.length && !socksNodes.length && diagnostics.length === 0) {
+      if (!lines.length && !socksNodes.length && diagnostics.length === 0 && packageGroups.length === 0) {
         toast.error('该车友还没分配任何线路,先去「协议管理」或「中转」分配');
         return;
       }
@@ -411,6 +430,7 @@ export default function UserPage() {
       setSubLines(lines);
       setSubLineDiagnostics(!Array.isArray(d) && Array.isArray(d?.lineDiagnostics) ? d.lineDiagnostics : null);
       setSubSocksNodes(socksNodes);
+      setSubPackageGroups(packageGroups);
       onSubModalOpen();
     } catch (e) {
       toast.error('获取订阅失败');
@@ -430,6 +450,9 @@ export default function UserPage() {
       if (typeof d.quantumultXEnabled === 'boolean') {
         setSubQuantumultXEnabled(d.quantumultXEnabled);
       }
+      setSubPackageGroups(Array.isArray(d.packageGroups) ? d.packageGroups : []);
+    } else {
+      setSubPackageGroups([]);
     }
   };
   const [subUserId, setSubUserId] = useState<number | null>(null);
@@ -451,6 +474,22 @@ export default function UserPage() {
     loadUsers();
   }, [pagination.current, pagination.size]);
 
+  const loadUserPackageBadges = async (userIds: number[], seqCheck?: number) => {
+    if (userIds.length === 0) {
+      setUserPackageBadges({});
+      return;
+    }
+    try {
+      const res = await getUserPackageBadges(userIds);
+      if (seqCheck !== undefined && seqCheck !== loadUsersSeqRef.current) return;
+      if (res.code === 0 && res.data && typeof res.data === 'object') {
+        setUserPackageBadges(res.data);
+      }
+    } catch {
+      // 套餐徽章查询失败时静默降级，不阻塞用户列表
+    }
+  };
+
   // 数据加载函数
   const loadUsers = async (pageOverride?: number) => {
     const seq = ++loadUsersSeqRef.current;
@@ -471,6 +510,7 @@ export default function UserPage() {
           ? rawData.records
           : [];
         setUsers(list);
+        void loadUserPackageBadges(list.map((u) => u.id), seq);
       } else {
         toast.error(response.msg || '获取用户列表失败');
       }
@@ -1121,6 +1161,54 @@ export default function UserPage() {
                           <span className="text-xs font-mono text-default-500">永久有效</span>
                         </div>
                       )}
+
+                      {/* 所属套餐小组徽章 */}
+                      {(() => {
+                        const pkgBadges = userPackageBadges[String(user.id)] || [];
+                        if (pkgBadges.length === 0) return null;
+                        return (
+                          <div className="pt-1.5 border-t border-divider space-y-1">
+                            <div className="text-xs text-default-500">所属套餐</div>
+                            <div className="flex flex-wrap gap-1">
+                              {pkgBadges.map((b) => {
+                                const expMeta = getPackageExpiryMeta(b.expTime, b.status, now, b.groupStatus);
+                                const syncMeta = getSyncStatusMeta(b.syncStatus);
+                                const chipColor = syncMeta.needsAttention
+                                  ? syncMeta.color
+                                  : expMeta.isExpired
+                                  ? 'danger'
+                                  : expMeta.isDisabled
+                                  ? 'default'
+                                  : expMeta.isExpiringSoon
+                                  ? 'warning'
+                                  : 'secondary';
+                                const suffix = syncMeta.needsAttention
+                                  ? ` · ${syncMeta.label}`
+                                  : expMeta.isExpired
+                                  ? ' · 已到期'
+                                  : expMeta.isDisabled
+                                  ? ' · 已停用'
+                                  : expMeta.isExpiringSoon && expMeta.leftDays != null
+                                  ? ` · 剩${expMeta.leftDays}天`
+                                  : '';
+                                return (
+                                  <Chip
+                                    key={b.bindingId}
+                                    size="sm"
+                                    variant="flat"
+                                    color={chipColor}
+                                    className="h-5 text-[11px] cursor-pointer"
+                                    title={`点击管理「${b.groupName}」（到期：${formatPackageExpTime(b.expTime)}，同步：${syncMeta.label}）`}
+                                    onClick={() => setPkgModalUser(user)}
+                                  >
+                                    📦 {b.groupName}{suffix}
+                                  </Chip>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
                   
@@ -1177,7 +1265,7 @@ export default function UserPage() {
                       </Button>
                     </div>
 
-                    {/* 第三行:订阅链接 & 节点管理权限 */}
+                    {/* 第三行:订阅链接 & 套餐 & 节点管理权限 */}
                     <div className="flex gap-1.5">
                       <Button
                         size="sm"
@@ -1186,16 +1274,26 @@ export default function UserPage() {
                         onPress={() => handleShowSub(user)}
                         className="flex-1 min-h-8"
                       >
-                        🔗 订阅链接
+                        🔗 订阅
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="flat"
+                        color={(userPackageBadges[String(user.id)]?.length || 0) > 0 ? "primary" : "default"}
+                        onPress={() => setPkgModalUser(user)}
+                        className="flex-1 min-h-8"
+                      >
+                        📦 套餐{(userPackageBadges[String(user.id)]?.length || 0) > 0 ? ` (${userPackageBadges[String(user.id)].length})` : ''}
                       </Button>
                       <Button
                         size="sm"
                         variant="flat"
                         color={parseManagedIds((user as any).managedNodes).length > 0 ? "warning" : "default"}
                         onPress={() => handleOpenNodePerm(user)}
-                        className="min-h-8"
+                        className="min-h-8 px-2"
+                        title="节点管理权限"
                       >
-                        🛡️ 节点权限{parseManagedIds((user as any).managedNodes).length > 0 ? ` (${parseManagedIds((user as any).managedNodes).length})` : ''}
+                        🛡️{parseManagedIds((user as any).managedNodes).length > 0 ? ` ${parseManagedIds((user as any).managedNodes).length}` : ''}
                       </Button>
                     </div>
                   </div>
@@ -1946,6 +2044,31 @@ export default function UserPage() {
               每台机器一条订阅(直连 / 中转各一条)。发对应的一条给车友:v2rayN → 订阅 → 添加 → 粘贴 → 更新。
             </div>
 
+            {subPackageGroups.length > 0 && (
+              <div className="tms-subpanel rounded-lg border border-secondary/30 bg-secondary/5 p-3 space-y-2">
+                <div className="text-xs font-semibold text-secondary">📦 已绑定套餐 ({subPackageGroups.length})</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {subPackageGroups.map((pg) => {
+                    const expMeta = getPackageExpiryMeta(pg.expTime, pg.status);
+                    const syncMeta = getSyncStatusMeta(pg.syncStatus);
+                    return (
+                      <Chip
+                        key={pg.bindingId}
+                        size="sm"
+                        variant="flat"
+                        color={syncMeta.needsAttention ? syncMeta.color : expMeta.color}
+                        title={pg.syncError || undefined}
+                      >
+                        {pg.groupName} · {expMeta.label}
+                        {pg.expTime && pg.expTime > 0 ? ` (${formatPackageExpTime(pg.expTime)})` : ''}
+                        {syncMeta.needsAttention ? ` · ${syncMeta.label}` : ''}
+                      </Chip>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {subAllToken && subLines.length >= 1 && (
               <div className="tms-subpanel-featured border border-primary/40 bg-primary/5 rounded-lg p-3 space-y-2">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -2015,11 +2138,30 @@ export default function UserPage() {
             {subDiagnosticRows.map((ln: any, idx: number) => {
               const legacyLine = subLines.find((line: any) => subscriptionLineKey(line) === subscriptionLineKey(ln));
               const diagnostic = ln.diagnosticAvailable ? ln : null;
-              if (!legacyLine) return <div key={`diagnostic-${subscriptionLineKey(ln)}`} className="rounded-xl border border-default-200 p-3 text-sm" role="status">
-                <div className="font-semibold">{ln.nodeName}{ln.landingName ? ` → ${ln.landingName}` : ''} · {ln.includedByAggregate ? '满足聚合订阅线路准入条件' : '未纳入聚合订阅'}</div>
+              const grantedPackages: string[] = Array.isArray(legacyLine?.grantedByPackages)
+                ? legacyLine.grantedByPackages
+                : Array.isArray(ln.grantedByPackages)
+                ? ln.grantedByPackages
+                : [];
+              const hasManualGrant = Boolean(legacyLine?.hasManualGrant ?? ln.hasManualGrant);
+              const packageBlockedReason = diagnostic?.packageBlockedReason ?? legacyLine?.packageBlockedReason ?? ln.packageBlockedReason ?? null;
+              if (!legacyLine) return <div key={`diagnostic-${subscriptionLineKey(ln)}`} className="rounded-xl border border-default-200 p-3 text-sm space-y-1.5" role="status">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <div className="font-semibold">{ln.nodeName}{ln.landingName ? ` → ${ln.landingName}` : ''} · {ln.includedByAggregate ? '满足聚合订阅线路准入条件' : '未纳入聚合订阅'}</div>
+                  {grantedPackages.map((pkgName) => (
+                    <Chip key={pkgName} size="sm" variant="flat" color="secondary" className="h-5 text-[11px]">
+                      📦 套餐：{pkgName}
+                    </Chip>
+                  ))}
+                  {hasManualGrant && (
+                    <Chip size="sm" variant="flat" color="default" className="h-5 text-[11px]">
+                      手工分配
+                    </Chip>
+                  )}
+                </div>
                 {ln.includedByAggregate
                   ? <div className="mt-1 text-default-600">线路准入条件已满足；生成器或不同客户端格式仍可能过滤个别协议。</div>
-                  : <div className="mt-1 text-default-600">{diagnosticReasonLabel(ln.excludeReason)} {ln.recoveryHint}</div>}
+                  : <div className="mt-1 text-default-600">{getSubscriptionDiagnosticReasonLabel(ln.excludeReason, packageBlockedReason)} {ln.recoveryHint}</div>}
               </div>;
               const line = legacyLine;
               const url = subUrl(line.subToken);
@@ -2029,10 +2171,10 @@ export default function UserPage() {
                 <div key={idx} className="tms-subpanel border border-default-200 rounded-lg p-3 space-y-2">
                   {matchedDiagnostic ? <div className="rounded-lg border border-default-200 p-3 text-sm" role="status">
                     <div className="font-semibold">{matchedDiagnostic.includedByAggregate ? '满足聚合订阅线路准入条件' : '未纳入聚合订阅'}</div>
-                    {!matchedDiagnostic.includedByAggregate && <div className="mt-1 text-default-600">{diagnosticReasonLabel(matchedDiagnostic.excludeReason)} {matchedDiagnostic.recoveryHint}</div>}
+                    {!matchedDiagnostic.includedByAggregate && <div className="mt-1 text-default-600">{getSubscriptionDiagnosticReasonLabel(matchedDiagnostic.excludeReason, packageBlockedReason)} {matchedDiagnostic.recoveryHint}</div>}
                     {matchedDiagnostic.includedByAggregate && <div className="mt-1 text-default-600">这只表示线路满足账号、线路及协议类型的准入条件；生成器或不同客户端格式仍可能过滤个别协议。</div>}
                   </div> : <div className="rounded-lg border border-default-200 p-3 text-sm text-default-600" role="status">线路诊断暂不可用，无法确认是否纳入聚合订阅。请刷新页面或联系管理员。</div>}
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                   <Chip size="sm" variant="flat" color={isRelay ? 'warning' : 'primary'}>
                       {isRelay ? `🔀 中转${line.landingName ? '→' + line.landingName : ''}` : '🖥️ 直连'}
                     </Chip>
@@ -2040,6 +2182,16 @@ export default function UserPage() {
                     <Chip size="sm" variant="flat">{line.protocolCount} 协议</Chip>
                     {line.lineStatus === 0 && (
                       <Chip size="sm" variant="flat" color="danger">已停用</Chip>
+                    )}
+                    {grantedPackages.map((pkgName) => (
+                      <Chip key={pkgName} size="sm" variant="flat" color="secondary">
+                        📦 套餐：{pkgName}
+                      </Chip>
+                    ))}
+                    {hasManualGrant && grantedPackages.length > 0 && (
+                      <Chip size="sm" variant="flat" color="default">
+                        手工分配
+                      </Chip>
                     )}
                   </div>
                   <Input
@@ -2134,13 +2286,13 @@ export default function UserPage() {
                     <Button
                       size="sm"
                       variant="flat"
-                      color={ln.lineStatus === 0 ? 'success' : 'warning'}
+                      color={line.lineStatus === 0 ? 'success' : 'warning'}
                       onPress={async () => {
                         if (subUserId == null) return;
-                        const to = ln.lineStatus === 0 ? 1 : 0;
-                        if (to === 0 && !confirm(`停用「${ln.nodeName}」这条线路?
-对方立刻就连不上了,流量和到期都留着,随时可以恢复。`)) return;
-                        const res = await setLineStatus(subUserId, ln.nodeId, ln.landingId ?? null, to);
+                        const to = line.lineStatus === 0 ? 1 : 0;
+                        const pkgWarn = getLinePackageGrantWarning(grantedPackages, '停用');
+                        if (to === 0 && !confirm(`停用「${line.nodeName}」这条线路?\n对方立刻就连不上了,流量和到期都留着,随时可以恢复。${pkgWarn}`)) return;
+                        const res = await setLineStatus(subUserId, line.nodeId, line.landingId ?? null, to);
                         if (res.code === 0) {
                           toast.success(to === 0 ? '已停用这条线路' : '已恢复这条线路');
                           await reloadSubLines(subUserId);
@@ -2149,7 +2301,7 @@ export default function UserPage() {
                         }
                       }}
                     >
-                      {ln.lineStatus === 0 ? '恢复' : '停用'}
+                      {line.lineStatus === 0 ? '恢复' : '停用'}
                     </Button>
                     <Button
                       size="sm"
@@ -2157,10 +2309,9 @@ export default function UserPage() {
                       color="danger"
                       onPress={async () => {
                         if (subUserId == null) return;
-                        if (!confirm(`彻底删除「${ln.nodeName}」这条线路?
-该线路下 ${ln.protocolCount} 个协议的分配和转发会一并删掉,端口释放。
-这一步不可逆,以后要再给他用得重新分配。`)) return;
-                        const res = await deleteLine(subUserId, ln.nodeId, ln.landingId ?? null);
+                        const pkgWarn = getLinePackageGrantWarning(grantedPackages, '删除');
+                        if (!confirm(`彻底删除「${line.nodeName}」这条线路?\n该线路下 ${line.protocolCount} 个协议的分配和转发会一并删掉,端口释放。\n这一步不可逆,以后要再给他用得重新分配。${pkgWarn}`)) return;
+                        const res = await deleteLine(subUserId, line.nodeId, line.landingId ?? null);
                         if (res.code === 0) {
                           toast.success('已收回这条线路');
                           await reloadSubLines(subUserId);
@@ -2303,6 +2454,16 @@ export default function UserPage() {
           </ModalFooter>
         </ModalContent>
       </Modal>
+      {/* 用户套餐管理模态框 */}
+      <UserPackageGroupsModal
+        isOpen={Boolean(pkgModalUser)}
+        onClose={() => setPkgModalUser(null)}
+        user={pkgModalUser}
+        speedLimits={speedLimits}
+        onChanged={() => {
+          void loadUserPackageBadges(users.map((u) => u.id));
+        }}
+      />
       </div>
 
   );

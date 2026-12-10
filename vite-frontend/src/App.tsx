@@ -8,6 +8,7 @@ const ForwardPage = lazy(() => import("@/pages/forward"));
 const TunnelPage = lazy(() => import("@/pages/tunnel"));
 const NodePage = lazy(() => import("@/pages/node"));
 const UserPage = lazy(() => import("@/pages/user"));
+const PackageGroupPage = lazy(() => import("@/pages/package-group"));
 const ProfilePage = lazy(() => import("@/pages/profile"));
 const LimitPage = lazy(() => import("@/pages/limit"));
 const InboundPage = lazy(() => import("@/pages/inbound"));
@@ -251,6 +252,14 @@ function App() {
             {isAdmin() ? <UserPage /> : <Navigate to="/my-sub" replace />}
           </ProtectedRoute>
         } 
+      />
+      <Route
+        path="/package-group"
+        element={
+          <ProtectedRoute useSimpleLayout={true}>
+            {isAdmin() ? <PackageGroupPage /> : <Navigate to="/my-sub" replace />}
+          </ProtectedRoute>
+        }
       />
       <Route 
         path="/profile" 

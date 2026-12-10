@@ -491,3 +491,78 @@ CREATE TABLE IF NOT EXISTS `audit_log` (
   KEY `idx_audit_time` (`created_time`),
   KEY `idx_audit_user` (`user_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='操作审计日志';
+
+
+-- 套餐小组与线路来源
+CREATE TABLE IF NOT EXISTS `package_group` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `name` VARCHAR(100) NOT NULL,
+  `description` VARCHAR(512) NULL,
+  `default_speed_id` BIGINT NULL,
+  `default_line_flow` BIGINT NOT NULL DEFAULT 0,
+  `default_duration_days` INT NOT NULL DEFAULT 0,
+  `sort_order` INT NOT NULL DEFAULT 0,
+  `status` INT NOT NULL DEFAULT 1,
+  `created_time` BIGINT NOT NULL,
+  `updated_time` BIGINT NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_package_name` (`name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='套餐小组';
+
+CREATE TABLE IF NOT EXISTS `package_group_item` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `group_id` BIGINT NOT NULL,
+  `item_type` VARCHAR(20) NOT NULL DEFAULT 'line',
+  `node_id` BIGINT NOT NULL DEFAULT 0,
+  `landing_id` BIGINT NOT NULL DEFAULT 0,
+  `tunnel_id` BIGINT NOT NULL DEFAULT 0,
+  `protocol_mode` VARCHAR(16) NOT NULL DEFAULT 'all',
+  `protocols_json` VARCHAR(512) NULL,
+  `created_time` BIGINT NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_group_target` (`group_id`, `item_type`, `node_id`, `landing_id`, `tunnel_id`),
+  KEY `idx_package_item_line` (`node_id`, `landing_id`),
+  KEY `idx_package_item_landing` (`landing_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='套餐线路';
+
+CREATE TABLE IF NOT EXISTS `user_package_group` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `user_id` BIGINT NOT NULL,
+  `group_id` BIGINT NOT NULL,
+  `status` INT NOT NULL DEFAULT 1,
+  `exp_time` BIGINT NULL,
+  `speed_id` BIGINT NULL,
+  `line_flow` BIGINT NULL,
+  `sync_status` VARCHAR(16) NOT NULL DEFAULT 'pending',
+  `sync_error` VARCHAR(1000) NULL,
+  `synced_time` BIGINT NULL,
+  `retry_count` INT NOT NULL DEFAULT 0,
+  `retry_after` BIGINT NULL,
+  `created_time` BIGINT NOT NULL,
+  `updated_time` BIGINT NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_user_group` (`user_id`, `group_id`),
+  KEY `idx_package_member_group` (`group_id`),
+  KEY `idx_package_member_expiry` (`status`, `exp_time`),
+  KEY `idx_package_member_retry` (`sync_status`, `retry_after`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='用户套餐绑定';
+
+CREATE TABLE IF NOT EXISTS `package_group_line_grant` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `user_id` BIGINT NOT NULL,
+  `node_id` BIGINT NOT NULL,
+  `landing_id` BIGINT NOT NULL DEFAULT 0,
+  `source_type` VARCHAR(16) NOT NULL,
+  `user_package_id` BIGINT NOT NULL DEFAULT 0,
+  `protocols_json` VARCHAR(2048) NULL COMMENT '手工保留的入站ID列表',
+  `release_mode` VARCHAR(8) NULL COMMENT '待回收方式，供断线或重启后继续执行',
+  `released_time` BIGINT NULL COMMENT '暂停回收完成后保留来源以复用端口',
+  `retry_after` BIGINT NULL,
+  `created_time` BIGINT NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_user_line_source` (`user_id`, `node_id`, `landing_id`, `source_type`, `user_package_id`),
+  KEY `idx_package_grant_binding` (`user_package_id`),
+  KEY `idx_package_grant_line` (`node_id`, `landing_id`),
+  KEY `idx_package_grant_landing` (`landing_id`),
+  KEY `idx_package_grant_retry` (`retry_after`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='套餐与手工线路来源';

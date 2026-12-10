@@ -71,6 +71,19 @@ class LogAspectTest {
         }
     }
 
+    @Test
+    void packageAuditSerializesRecordRequestAndResponseFields() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var request = new com.admin.service.packagegroup.PackageGroupRequests.Assign(15L, java.util.List.of(3L), 0L, null, null);
+        var response = new com.admin.service.packagegroup.PackageGroupViews.Sync(1, true, null);
+        var requestJson = mapper.readTree(LogAspect.serializeLogObject(request));
+        var responseJson = mapper.readTree(LogAspect.serializeLogObject(R.ok(response)));
+        assertEquals(15, requestJson.at("/groupId").asInt());
+        assertEquals(3, requestJson.at("/userIds/0").asInt());
+        assertTrue(requestJson.at("/speedId").isNull());
+        assertTrue(responseJson.at("/data/async").asBoolean());
+    }
+
     @BeforeEach
     void setUp() {
         JwtUtil jwtUtil = new JwtUtil();

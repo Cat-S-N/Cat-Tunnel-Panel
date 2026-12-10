@@ -82,3 +82,5 @@ export interface Pagination {
   size: number;
   total: number;
 }
+
+export * from "./package-group";

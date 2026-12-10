@@ -161,6 +161,17 @@ export default function ProfilePage() {
       description: '管理系统用户'
     },
     {
+      path: '/package-group',
+      label: '套餐小组',
+      icon: (
+        <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
+          <path d="M7 3a1 1 0 000 2h6a1 1 0 100-2H7zM4 7a1 1 0 011-1h10a1 1 0 110 2H5a1 1 0 01-1-1zM2 11a2 2 0 012-2h12a2 2 0 012 2v4a2 2 0 01-2 2H4a2 2 0 01-2-2v-4z" />
+        </svg>
+      ),
+      color: 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400',
+      description: '打包节点与批量授权'
+    },
+    {
       path: '/config',
       label: '网站配置',
       icon: (

@@ -13,9 +13,17 @@ import { SubQrToggle } from "@/components/sub-qr";
 import { QuanxPermission, QuanxSubscription } from "@/components/quanx-subscription";
 import { SocksNodesSection, SocksNodeItem } from "@/components/socks-nodes-card";
 import { getSubBase } from "@/utils/sub-base";
-import { mergeSubscriptionLineDiagnostics, subscriptionLineKey } from "@/utils/subscription-line-diagnostics";
-
-const diagnosticReasonLabel = (reason: string | null) => reason === "account_expired" ? "账号已到期。" : reason === "account_disabled" ? "账号已停用。" : reason === "account_quota" ? "账号总流量已用完。" : reason === "line_expired" ? "线路已到期。" : reason === "line_quota" ? "线路流量额度已用完。" : reason === "line_stopped" ? "线路已停用。" : reason === "no_active_assignment" ? "没有启用的协议分配。" : "没有可输出到通用聚合订阅的协议。";
+import {
+  getSubscriptionDiagnosticReasonLabel,
+  mergeSubscriptionLineDiagnostics,
+  subscriptionLineKey,
+} from "@/utils/subscription-line-diagnostics";
+import {
+  formatPackageExpTime,
+  getLinePackageGrantWarning,
+  getPackageExpiryMeta,
+} from "@/utils/package-group";
+import type { UserSubscriptionPackageGroup } from "@/types";
 
 /**
  * 我的订阅(车友视角)· 一条订阅 = 一个套餐。
@@ -26,6 +34,7 @@ const diagnosticReasonLabel = (reason: string | null) => reason === "account_exp
 export default function MySubPage() {
   const [lines, setLines] = useState<any[]>([]);
   const [lineDiagnostics, setLineDiagnostics] = useState<any[] | null>(null);
+  const [packageGroups, setPackageGroups] = useState<UserSubscriptionPackageGroup[]>([]);
   const [socksNodes, setSocksNodes] = useState<SocksNodeItem[]>([]);
   // 「全部线路」聚合订阅:一条链接包含他所有线路,以后新开线路也不用重发
   const [allSubToken, setAllSubToken] = useState<string>("");
@@ -100,6 +109,7 @@ export default function MySubPage() {
         const d: any = ln.data;
         setLines(Array.isArray(d) ? d : (d?.lines || []));
         setLineDiagnostics(Array.isArray(d) ? null : (Array.isArray(d?.lineDiagnostics) ? d.lineDiagnostics : null));
+        setPackageGroups(!Array.isArray(d) && Array.isArray(d?.packageGroups) ? d.packageGroups : []);
         setSocksNodes(!Array.isArray(d) && Array.isArray(d?.socksNodes) ? d.socksNodes : []);
         if (!Array.isArray(d) && d?.allSubToken) setAllSubToken(d.allSubToken);
         setQuantumultXEnabled(!Array.isArray(d) && d?.quantumultXEnabled === true);
@@ -239,6 +249,50 @@ export default function MySubPage() {
         <Card className="tms-alert-card-danger border border-danger/40 bg-danger/5">
           <CardBody className="text-sm text-danger">
             ⚠️ 你的账号{accountExpired ? "已到期" : accountDisabled ? "已被停用" : "总流量已用完"},所有线路暂时不可用,请联系管理员。
+          </CardBody>
+        </Card>
+      )}
+
+      {!loading && packageGroups.length > 0 && (
+        <Card className="border border-secondary/30 bg-secondary/5">
+          <CardBody className="py-3 space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-sm font-semibold text-foreground">📦 已开通套餐</span>
+              <span className="text-xs text-default-500">共 {packageGroups.length} 个套餐</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {packageGroups.map((pg) => {
+                const expMeta = getPackageExpiryMeta(pg.expTime, pg.status);
+                const statusLabel = expMeta.isExpired
+                  ? "已到期"
+                  : pg.status !== 1
+                  ? "已停用"
+                  : expMeta.isExpiringSoon && expMeta.leftDays != null
+                  ? `有效 · 剩${expMeta.leftDays}天`
+                  : "有效";
+                const chipColor = expMeta.isExpired
+                  ? "danger"
+                  : pg.status !== 1
+                  ? "default"
+                  : expMeta.isExpiringSoon
+                  ? "warning"
+                  : "success";
+                return (
+                  <div
+                    key={pg.bindingId}
+                    className="inline-flex items-center gap-2 rounded-lg border border-divider bg-background/80 px-2.5 py-1.5 text-xs"
+                  >
+                    <span className="font-medium text-foreground">{pg.groupName}</span>
+                    <Chip size="sm" variant="flat" color={chipColor} className="h-5 text-[11px]">
+                      {statusLabel}
+                    </Chip>
+                    <span className="text-default-500">
+                      到期：{formatPackageExpTime(pg.expTime)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           </CardBody>
         </Card>
       )}
@@ -437,9 +491,28 @@ export default function MySubPage() {
             const diagnostic = lineDiagnostics?.find((d: any) => subscriptionLineKey(d) === subscriptionLineKey(ln));
             const legacyLine = lines.find((line: any) => subscriptionLineKey(line) === subscriptionLineKey(ln));
             const displayLine = legacyLine || ln;
+            const grantedPackages: string[] = Array.isArray(displayLine?.grantedByPackages)
+              ? displayLine.grantedByPackages
+              : Array.isArray(diagnostic?.grantedByPackages)
+              ? diagnostic.grantedByPackages
+              : [];
+            const hasManualGrant = Boolean(displayLine?.hasManualGrant ?? diagnostic?.hasManualGrant);
+            const packageBlockedReason = diagnostic?.packageBlockedReason ?? displayLine?.packageBlockedReason ?? null;
             if (!legacyLine) return <Card key={`diagnostic-${subscriptionLineKey(ln)}`}><CardBody className="space-y-2 text-sm" role="status">
-              <div className="font-semibold">{ln.nodeName}{ln.landingName ? ` → ${ln.landingName}` : ""} · 未纳入聚合订阅</div>
-              <div className="text-default-600">{diagnosticReasonLabel(ln.excludeReason)} {ln.recoveryHint}</div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <div className="font-semibold">{ln.nodeName}{ln.landingName ? ` → ${ln.landingName}` : ""} · 未纳入聚合订阅</div>
+                {grantedPackages.map((pkgName) => (
+                  <Chip key={pkgName} size="sm" variant="flat" color="secondary" className="h-5 text-[11px]">
+                    📦 套餐：{pkgName}
+                  </Chip>
+                ))}
+                {hasManualGrant && grantedPackages.length > 0 && (
+                  <Chip size="sm" variant="flat" color="default" className="h-5 text-[11px]">
+                    手工分配
+                  </Chip>
+                )}
+              </div>
+              <div className="text-default-600">{getSubscriptionDiagnosticReasonLabel(ln.excludeReason, packageBlockedReason)} {ln.recoveryHint}</div>
             </CardBody></Card>;
             const url = displayLine.subToken ? subUrl(displayLine.subToken) : "";
             const isRelay = displayLine.type === "relay";
@@ -452,16 +525,26 @@ export default function MySubPage() {
                 <CardBody className="space-y-3">
                   {diagnostic ? <div className="rounded-lg border border-default-200 p-3 text-sm" role="status">
                     <div className="font-semibold">{diagnostic.includedByAggregate ? "满足聚合订阅线路准入条件" : "未纳入聚合订阅"}</div>
-                    {!diagnostic.includedByAggregate && <div className="mt-1 text-default-600">{diagnosticReasonLabel(diagnostic.excludeReason)} {diagnostic.recoveryHint}</div>}
+                    {!diagnostic.includedByAggregate && <div className="mt-1 text-default-600">{getSubscriptionDiagnosticReasonLabel(diagnostic.excludeReason, packageBlockedReason)} {diagnostic.recoveryHint}</div>}
                     {diagnostic.includedByAggregate && <div className="mt-1 text-default-600">这只表示线路满足账号、线路及协议类型的准入条件；生成器或不同客户端格式仍可能过滤个别协议。</div>}
                   </div> : <div className="rounded-lg border border-default-200 p-3 text-sm text-default-600" role="status">线路诊断暂不可用，无法确认是否纳入聚合订阅。请刷新页面或联系管理员。</div>}
-                  {/* 标题行:类型 + 机器 + 协议数 */}
+                  {/* 标题行:类型 + 机器 + 套餐来源 + 协议数 */}
                   <div className="flex items-center gap-2 flex-wrap">
                     <Chip size="sm" variant="flat" color={isRelay ? "warning" : "primary"}>
                       {isRelay ? `🔀 中转${ln.landingName ? "→" + ln.landingName : ""}` : "🖥️ 直连"}
                     </Chip>
                     <span className="font-medium truncate">{ln.nodeName}</span>
                     {stopped && <Chip size="sm" color="danger" variant="flat">已停用</Chip>}
+                    {grantedPackages.map((pkgName) => (
+                      <Chip key={pkgName} size="sm" color="secondary" variant="flat">
+                        📦 套餐：{pkgName}
+                      </Chip>
+                    ))}
+                    {hasManualGrant && grantedPackages.length > 0 && (
+                      <Chip size="sm" color="default" variant="flat">
+                        手工分配
+                      </Chip>
+                    )}
                     <Chip size="sm" variant="flat" className="ml-auto">{ln.protocolCount} 协议</Chip>
                   </div>
 
@@ -543,9 +626,7 @@ export default function MySubPage() {
                           onPress={async () => {
                             const myId = JwtUtil.getUserIdFromToken();
                             if (myId == null) return toast.error("登录状态异常,刷新一下再试");
-                            if (!confirm(`彻底删除「${ln.nodeName}」这条线路?
-该线路下 ${ln.protocolCount} 个协议的分配和转发会一并删掉,端口释放。
-这一步不可逆,以后要再用得重新分配。`)) return;
+                            if (!confirm(`彻底删除「${ln.nodeName}」这条线路?\n该线路下 ${ln.protocolCount} 个协议的分配和转发会一并删掉,端口释放。\n这一步不可逆,以后要再用得重新分配。${getLinePackageGrantWarning(grantedPackages, "删除")}`)) return;
                             const res = await deleteLine(myId, ln.nodeId, ln.landingId ?? null);
                             if (res.code === 0) {
                               toast.success("已删掉这条线路");

@@ -69,6 +69,15 @@ public class AuditLogStore {
         m.put("InboundController.rename", "重命名协议");
         m.put("InboundController.userNamesSave", "保存节点别名");
 
+        m.put("PackageGroupController.create", "创建套餐小组");
+        m.put("PackageGroupController.update", "修改套餐小组");
+        m.put("PackageGroupController.delete", "删除套餐小组");
+        m.put("PackageGroupController.saveItems", "修改套餐线路");
+        m.put("PackageGroupController.assignUsers", "分配用户套餐");
+        m.put("PackageGroupController.unassignUser", "解绑用户套餐");
+        m.put("PackageGroupController.updateBinding", "修改用户套餐绑定");
+        m.put("PackageGroupController.sync", "同步套餐线路");
+
         m.put("LandingController.create", "创建落地");
         m.put("LandingController.update", "更新落地");
         m.put("LandingController.delete", "删除落地");

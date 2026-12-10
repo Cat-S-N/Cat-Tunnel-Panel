@@ -86,6 +86,18 @@ class TunnelServiceImplTest {
     }
 
     @Test
+    void portForwardUsesServerAddressBeforeTheFirstNodeReport() {
+        doReturn(null).when(tunnelService).getOne(any(QueryWrapper.class));
+        Node node = onlineNode(1L, "203.0.113.20");
+        node.setIp(null);
+        when(nodeService.getById(1L)).thenReturn(node);
+        var saved = org.mockito.ArgumentCaptor.forClass(Tunnel.class);
+        doReturn(true).when(tunnelService).save(saved.capture());
+        assertEquals(0, tunnelService.createTunnel(validPortForwardDto()).getCode());
+        assertEquals(node.getServerIp(), saved.getValue().getInIp());
+    }
+
+    @Test
     void createTunnel_tunnelForwardMissingOutNodeOrSameNode_returnsError() {
         doReturn(null).when(tunnelService).getOne(any(QueryWrapper.class));
 

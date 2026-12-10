@@ -385,7 +385,8 @@ public class TunnelServiceImpl extends ServiceImpl<TunnelMapper, Tunnel> impleme
         
         // 设置入口节点信息
         tunnel.setInNodeId(tunnelDto.getInNodeId());
-        tunnel.setInIp(inNode.getIp());
+        // 节点刚接入或只有连接地址时，探测 IP 可能还没写入。
+        tunnel.setInIp(StrUtil.blankToDefault(inNode.getIp(), StrUtil.trim(inNode.getServerIp())));
         
         // 设置流量计算类型
         tunnel.setFlow(tunnelDto.getFlow());

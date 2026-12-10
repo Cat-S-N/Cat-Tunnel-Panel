@@ -80,6 +80,9 @@ public class CheckExpiryAsync {
     @Lazy
     private com.admin.service.InboundService inboundService;
 
+    @Resource
+    private com.admin.service.packagegroup.PackageGroupService packageGroups;
+
     private static final long BYTES_TO_GB = 1024L * 1024L * 1024L;
 
     /**
@@ -88,6 +91,12 @@ public class CheckExpiryAsync {
      */
     @Scheduled(fixedDelay = 60_000, initialDelay = 30_000)
     public void run() {
+        try {
+            reconcileExpiredPackageGroups();
+            retryPendingPackageSyncs();
+        } catch (Exception e) {
+            log.warn("套餐到期与同步巡检失败", e);
+        }
         try {
             pauseExpiredAccounts();
         } catch (Exception e) {
@@ -110,6 +119,14 @@ public class CheckExpiryAsync {
         } catch (Exception e) {
             log.warn("节点 sing-box 脏配置对账补推失败: {}", e.getMessage());
         }
+    }
+
+    public void reconcileExpiredPackageGroups() {
+        if (packageGroups != null) packageGroups.reconcileExpiredPackageGroups();
+    }
+
+    public void retryPendingPackageSyncs() {
+        if (packageGroups != null) packageGroups.retryPendingPackageSyncs();
     }
 
     /**

@@ -1,5 +1,7 @@
 package com.admin.service.impl;
 
+import com.admin.service.packagegroup.PackageGroupStore;
+
 import com.admin.common.dto.GostDto;
 import com.admin.common.dto.LandingDto;
 import com.admin.common.lang.R;
@@ -30,6 +32,9 @@ import java.util.Set;
  */
 @Service
 public class LandingServiceImpl extends ServiceImpl<LandingMapper, Landing> implements LandingService {
+
+    @javax.annotation.Resource
+    private PackageGroupStore packageGroupStore;
 
     @Resource
     private InboundMapper inboundMapper;
@@ -116,11 +121,18 @@ public class LandingServiceImpl extends ServiceImpl<LandingMapper, Landing> impl
 
     @Override
     public R deleteLanding(Long id) {
+        synchronized (packageGroupStore == null ? this : packageGroupStore) {
+            return deleteLandingWithGrants(id);
+        }
+    }
+
+    private R deleteLandingWithGrants(Long id) {
         long used = inboundMapper.selectCount(new QueryWrapper<Inbound>().eq("landing_id", id));
         if (used > 0) {
             return R.err("这条落地正在被 " + used + " 个中转协议使用,先清空对应机器的中转再删");
         }
         this.removeById(id);
+        if (packageGroupStore != null) packageGroupStore.deleteLanding(id);
         return R.ok();
     }
 
