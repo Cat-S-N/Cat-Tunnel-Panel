@@ -4,6 +4,8 @@ package com.admin.common.aop;
 import cn.hutool.core.util.ArrayUtil;
 import com.admin.common.utils.JwtUtil;
 import com.alibaba.fastjson.JSON;
+import com.admin.common.lang.R;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.admin.common.utils.HttpContextUtils;
 import com.admin.common.utils.IpUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -23,6 +25,8 @@ import java.util.Map;
 @Aspect
 @Slf4j
 public class LogAspect {
+
+    private static final ObjectMapper RECORD_JSON = new ObjectMapper();
 
     @Pointcut("@annotation(com.admin.common.aop.LogAnnotation)")
     public void pt() {
@@ -82,7 +86,7 @@ public class LogAspect {
         String requestParams = LogRedact.redact(getRequestParams(joinPoint));
 
         // 获取返回参数
-        String responseParams = returnValue != null ? LogRedact.redact(JSON.toJSONString(returnValue)) : "无返回值";
+        String responseParams = returnValue != null ? LogRedact.redact(serializeLogObject(returnValue)) : "无返回值";
         
         // 合并为一条完整的日志信息
         String logMessage = String.format(
@@ -179,6 +183,18 @@ public class LogAspect {
     /**
      * 获取请求参数
      */
+    static String serializeLogObject(Object value) {
+        Object payload = value instanceof R result ? result.getData() : value;
+        if (payload != null && payload.getClass().isRecord()) {
+            try {
+                return RECORD_JSON.writeValueAsString(value);
+            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                log.debug("请求审计 JSON 序列化失败", e);
+            }
+        }
+        return JSON.toJSONString(value);
+    }
+
     private String getRequestParams(JoinPoint joinPoint) {
         try {
             Object[] args = joinPoint.getArgs();
@@ -199,7 +215,7 @@ public class LogAspect {
                     
                     // 如果参数是普通对象，直接序列化
                     try {
-                        return JSON.toJSONString(args[0]);
+                        return serializeLogObject(args[0]);
                     } catch (Exception e) {
                         // 如果序列化失败，再尝试使用参数名映射
                         Map<String, Object> map = new HashMap<>();

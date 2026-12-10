@@ -68,6 +68,20 @@ async function loadTsModule(entryRelPath, mocks = {}) {
 }
 
 describe("套餐小组（Package Group）前端工具与契约测试", () => {
+  it("区分服务端默认到期和显式永久，续费只提交修改过的字段", async () => {
+    const { packageAssignmentExpiry, packageBindingTermPatch, formatLocalIsoDate, endOfDayTimestampFromIso, countPackageSyncIssues } =
+      await loadTsModule("src/utils/package-group.ts");
+    assert.equal(countPackageSyncIssues(undefined), 0);
+    assert.equal(countPackageSyncIssues([{ syncStatus: "partial" }, { syncStatus: "failed" }, { syncStatus: "synced" }]), 2);
+    assert.equal(packageAssignmentExpiry(null, true), null);
+    assert.equal(packageAssignmentExpiry(null, false), 0);
+    assert.equal(packageAssignmentExpiry("2031-02-03", false), endOfDayTimestampFromIso("2031-02-03"));
+    const expired = { expTime: new Date(2030, 0, 1, 10, 30).getTime(), status: 0 };
+    assert.deepEqual(packageBindingTermPatch(expired, formatLocalIsoDate(expired.expTime), 0), {});
+    assert.deepEqual(packageBindingTermPatch(expired, "2031-02-03", 0), { expTime: endOfDayTimestampFromIso("2031-02-03") });
+    assert.deepEqual(packageBindingTermPatch(expired, null, 1), { expTime: 0, status: 1 });
+  });
+
   it("套餐表单与协议模式 items payload 构建、去重与校验符合前后端契约", async () => {
     const pkgUtils = await loadTsModule("src/utils/package-group.ts");
 

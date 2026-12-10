@@ -41,6 +41,7 @@ export function PackageGroupItemsModal({
   onSaved,
 }: PackageGroupItemsModalProps) {
   const [loading, setLoading] = useState(false);
+  const [canSave, setCanSave] = useState(false);
   const [saving, setSaving] = useState(false);
   const [availableLines, setAvailableLines] = useState<AvailablePackageLine[]>([]);
   const [originalItems, setOriginalItems] = useState<PackageGroupItemDto[]>([]);
@@ -56,6 +57,7 @@ export function PackageGroupItemsModal({
     if (!isOpen || !group) return;
     const seq = ++loadSeqRef.current;
     setLoading(true);
+    setCanSave(false);
     setKeyword("");
     setSyncMembers(true);
     setReleaseMode("delete");
@@ -68,6 +70,7 @@ export function PackageGroupItemsModal({
           toast.error(linesRes.msg || "加载可用线路失败");
         }
         setAvailableLines(lines);
+        setCanSave(linesRes.code === 0 && detailRes.code === 0 && Boolean(detailRes.data));
 
         if (detailRes.code === 0 && detailRes.data) {
           const items = Array.isArray(detailRes.data.items) ? detailRes.data.items : [];
@@ -218,7 +221,7 @@ export function PackageGroupItemsModal({
   };
 
   const handleSave = async () => {
-    if (!group || saving) return;
+    if (!group || saving || !canSave) return;
     const { items, invalidLabels } = buildPackageGroupItemsPayload(selectedKeys, drafts, availableLines);
     if (invalidLabels.length > 0) {
       toast.error(`以下线路选择「指定协议」但未勾选任何协议：${invalidLabels.join("、")}`);
@@ -549,7 +552,7 @@ export function PackageGroupItemsModal({
                   />
                 </div>
 
-                {syncMembers && removedCount > 0 && memberCount > 0 && (
+                {removedCount > 0 && memberCount > 0 && (
                   <div className="pt-2 border-t border-divider space-y-1.5">
                     <RadioGroup
                       label="被移除线路的回收模式（仅对无其他有效套餐且无手工授权的归零线路生效）"
@@ -571,7 +574,7 @@ export function PackageGroupItemsModal({
           <Button variant="light" onPress={onClose} isDisabled={saving}>
             取消
           </Button>
-          <Button color="primary" isLoading={saving} isDisabled={loading} onPress={handleSave}>
+          <Button color="primary" isLoading={saving} isDisabled={loading || !canSave} onPress={handleSave}>
             保存线路配置
           </Button>
         </ModalFooter>

@@ -32,6 +32,7 @@ import {
   buildPackageGroupFormPayload,
   formatPackageDateTime,
   type PackageGroupFormState,
+  countPackageSyncIssues,
 } from "@/utils/package-group";
 import { SearchIcon, EditIcon, DeleteIcon } from "@/components/icons";
 import { PackageGroupItemsModal } from "@/components/package-group/package-group-items-modal";
@@ -272,6 +273,8 @@ export default function PackageGroupPage() {
         const count = res.data?.triggeredCount ?? 0;
         if (count === 0) {
           toast.success("当前没有需要同步的成员");
+        } else if (countPackageSyncIssues(res.data?.results)) {
+          toast.error(`${countPackageSyncIssues(res.data?.results)} 位成员仍有线路同步异常`);
         } else {
           toast.success(
             res.data?.async

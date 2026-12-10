@@ -530,6 +530,9 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
                 }
             }
             inboundUserMapper.deleteById(u.getId());
+            if (packageGroupStore != null) {
+                packageGroupStore.removeManualProtocol(u.getUserId(), LineKey.of(in.getNodeId(), in.getLandingId()), id);
+            }
             removedUsers.add(u.getUserId());
         }
         if (!failed.isEmpty()) {
@@ -1905,9 +1908,23 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
 
     @Override
     public R unassignUser(Long inboundUserId) {
+        synchronized (packageGroupStore == null ? this : packageGroupStore) {
+            return unassignProtocol(inboundUserId);
+        }
+    }
+
+    private R unassignProtocol(Long inboundUserId) {
         InboundUser iu = inboundUserMapper.selectById(inboundUserId);
         if (iu == null) {
             return R.err("记录不存在");
+        }
+        Inbound in = this.getById(iu.getInboundId());
+        if (in != null && packageGroupStore != null) {
+            List<String> packages = packageGroupStore.activePackageProtocolNames(iu.getUserId(),
+                    LineKey.of(in.getNodeId(), in.getLandingId()), in.getProtocol(), System.currentTimeMillis());
+            if (!packages.isEmpty()) {
+                return R.err("该协议仍由套餐授予：" + String.join("、", packages) + "，请先修改套餐线路或绑定");
+            }
         }
         if (iu.getGostForwardId() != null) {
             String reason = deleteForwardOrReason(iu.getGostForwardId());
@@ -1917,8 +1934,10 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         }
         inboundUserMapper.deleteById(inboundUserId);
         nodeNameStore.deleteUserInbound(iu.getUserId(), iu.getInboundId());
-        Inbound in = this.getById(iu.getInboundId());
         if (in != null) {
+            if (packageGroupStore != null) {
+                packageGroupStore.removeManualProtocol(iu.getUserId(), LineKey.of(in.getNodeId(), in.getLandingId()), in.getId());
+            }
             clearLineAliasIfEmpty(iu.getUserId(), in.getNodeId(), in.getLandingId());
             pushNodeSingbox(in.getNodeId());
         }
@@ -1957,6 +1976,12 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
      */
     @Override
     public R updateLine(Long userId, Long nodeId, Long landingId, Long flowGb, Long expTime, Integer speedId) {
+        synchronized (packageGroupStore == null ? this : packageGroupStore) {
+            return updateManualLine(userId, nodeId, landingId, flowGb, expTime, speedId);
+        }
+    }
+
+    private R updateManualLine(Long userId, Long nodeId, Long landingId, Long flowGb, Long expTime, Integer speedId) {
         if (userId == null || nodeId == null) {
             return R.err("参数不全");
         }
@@ -1964,7 +1989,15 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         if (line == null) {
             return R.err("线路不存在");
         }
+        if (packageGroupStore != null && !packageGroupStore.sources(List.of(userId), System.currentTimeMillis())
+                .line(userId, nodeId, landingId).hasManualGrant()) {
+            return R.err("该线路由套餐管理，请在套餐绑定中调整到期时间、流量或限速");
+        }
         List<InboundUser> ius = lineInboundUsers(userId, nodeId, landingId);
+        if (packageGroupStore != null) {
+            ius = ius.stream().filter(iu -> !Integer.valueOf(0).equals(iu.getStatus())
+                    || !packageGroupStore.ownsProtocol(userId, LineKey.of(nodeId, landingId), iu.getInboundId())).toList();
+        }
         if (ius.isEmpty()) {
             return R.err("这条线路下没有协议,先去「分配协议」");
         }
@@ -2083,6 +2116,12 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
 
     @Override
     public R setLineStatus(Long userId, Long nodeId, Long landingId, Integer status) {
+        synchronized (packageGroupStore == null ? this : packageGroupStore) {
+            return setManualLineStatus(userId, nodeId, landingId, status);
+        }
+    }
+
+    private R setManualLineStatus(Long userId, Long nodeId, Long landingId, Integer status) {
         if (userId == null || nodeId == null || status == null) {
             return R.err("参数不全");
         }
@@ -2094,6 +2133,10 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         long now = System.currentTimeMillis();
         // 启用线路前先校验线路自身是否已到期或流量耗尽，防止仅改线路开关而底层转发拒绝恢复导致状态不一致
         if (status != 0) {
+            if (packageGroupStore != null && packageGroupStore.sources(List.of(userId), now)
+                    .line(userId, nodeId, landingId).packageBlockedReason() != null) {
+                return R.err("该套餐线路已暂停，请先续费或启用套餐绑定");
+            }
             if (line.getExpTime() != null && line.getExpTime() > 0 && line.getExpTime() <= now) {
                 return R.err("该线路已到期，请先续期后再启用");
             }
@@ -2119,6 +2162,10 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
 
         for (InboundUser iu : ius) {
             if (iu.getGostForwardId() == null) {
+                continue;
+            }
+            if (status != 0 && Integer.valueOf(0).equals(iu.getStatus()) && packageGroupStore != null
+                    && packageGroupStore.ownsProtocol(userId, LineKey.of(nodeId, landingId), iu.getInboundId())) {
                 continue;
             }
             try {

@@ -97,6 +97,19 @@ public class PackageGroupStore {
         grants.updateById(manual);
     }
 
+    public synchronized void removeManualProtocol(long userId, LineKey line, long inboundId) {
+        PackageGroupLineGrant manual = grants.selectOne(lineGrants(userId, line).eq("source_type", MANUAL));
+        if (manual == null) return;
+        Set<Long> remaining = new TreeSet<>(manualInbounds(manual));
+        if (!remaining.remove(inboundId)) return;
+        if (remaining.isEmpty()) {
+            grants.deleteById(manual.getId());
+        } else {
+            manual.setProtocolsJson(JSON.toJSONString(remaining));
+            grants.updateById(manual);
+        }
+    }
+
     static List<Long> manualInbounds(PackageGroupLineGrant manual) {
         return manual.getProtocolsJson() == null ? List.of() : JSON.parseArray(manual.getProtocolsJson(), Long.class);
     }
@@ -220,6 +233,22 @@ public class PackageGroupStore {
             result.put(uid, lines);
         });
         return new SourceView(subscriptions, result);
+    }
+
+    /** 单协议回收时核对当前生效的协议子集，避免删掉套餐仍在用的凭据。 */
+    public List<String> activePackageProtocolNames(long userId, LineKey line, String protocol, long now) {
+        Set<Long> sourceIds = grants.selectList(lineGrants(userId, line).eq("source_type", PACKAGE)
+                .isNull("release_mode")).stream().map(PackageGroupLineGrant::getUserPackageId).collect(Collectors.toSet());
+        if (sourceIds.isEmpty()) return List.of();
+        List<UserPackageGroup> members = bindings.selectBatchIds(sourceIds);
+        Set<Long> groupIds = members.stream().map(UserPackageGroup::getGroupId).collect(Collectors.toSet());
+        Map<Long, PackageGroup> packages = groupsById(groupIds);
+        Set<Long> matchingGroups = lineItems(groupIds).stream().filter(item -> key(item).equals(line))
+                .filter(item -> "all".equals(item.getProtocolMode()) || PackageGroupReconciler.protocols(item).contains(protocol))
+                .map(PackageGroupItem::getGroupId).collect(Collectors.toSet());
+        return members.stream().filter(member -> matchingGroups.contains(member.getGroupId()))
+                .filter(member -> active(member, packages.get(member.getGroupId()), now))
+                .map(member -> packages.get(member.getGroupId()).getName()).distinct().sorted().toList();
     }
 
     public boolean ownsProtocol(long userId, LineKey line, long inboundId) {

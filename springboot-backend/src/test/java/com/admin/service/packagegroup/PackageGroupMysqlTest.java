@@ -414,6 +414,42 @@ class PackageGroupMysqlTest {
     }
 
     @Test
+    void legacyLineActionsCannotRestoreDisabledPackageOrDeleteStillGrantedProtocol() throws Exception {
+        online(21);
+        long group = create("套餐线路保护", 0, 0, 0);
+        save(group, selected(21, 0, "vless"));
+        long binding = assign(group, 2, 0);
+        long assignment = line(2, 21, 0).assignments().get(101L).getId();
+        assertNotEquals(0, inbound.unassignUser(assignment).getCode());
+        assertEquals(assignment, line(2, 21, 0).assignments().get(101L).getId());
+        call("user-binding/update", "{\"id\":" + binding + ",\"status\":0}");
+        assertNotEquals(0, inbound.setLineStatus(2L, 21L, null, 1).getCode());
+        assertNotEquals(0, inbound.updateLine(2L, 21L, null, 100L, 0L, null).getCode());
+        assertEquals(0, line(2, 21, 0).line().getStatus());
+    }
+
+    @Test
+    void removingTheLastManualProtocolLetsTheRemainingPackageReleaseTheLine() throws Exception {
+        online(21);
+        long group = create("套餐回收", 0, 0, 0);
+        save(group, selected(21, 0, "vmess"));
+        InboundUserDto manual = new InboundUserDto();
+        manual.setUserId(2L);
+        manual.setInboundId(101L);
+        assertEquals(0, inbound.assignUser(manual).getCode());
+        assign(group, 2, 0);
+        long manualProtocol = line(2, 21, 0).assignments().get(101L).getId();
+        when(forwardService.deleteForward(anyLong())).thenAnswer(invocation -> {
+            mapper(ForwardMapper.class).deleteById((Long) invocation.getArgument(0));
+            return R.ok();
+        });
+        assertEquals(0, inbound.unassignUser(manualProtocol).getCode());
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM package_group_line_grant WHERE source_type='manual'", Integer.class));
+        assertEquals(1, call("unassign-user", "{\"groupId\":" + group + ",\"userId\":2}").get("releasedLines").asInt());
+        assertFalse(line(2, 21, 0).exists());
+    }
+
+    @Test
     void deferredItemSaveUsesChosenReleaseModeAndReusesBothProtocolsOnReadd() throws Exception {
         OnlineNode online = online(21);
         long group = create("延迟同步", 0, 0, 0);

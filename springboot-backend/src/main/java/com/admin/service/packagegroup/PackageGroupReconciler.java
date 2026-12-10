@@ -225,7 +225,8 @@ public class PackageGroupReconciler {
                     if (pushed.getCode() == 0) limiters.put(entry.getKey(), rule);
                     else limiterErrors.put(entry.getKey(), "下发限速器失败：" + pushed.getMsg());
                 } catch (RuntimeException e) {
-                    limiterErrors.put(entry.getKey(), "下发限速器失败：" + e.getMessage());
+                    log.warn("套餐限速器下发失败，节点 {}，用户 {}", nodeId, entry.getKey().userId(), e);
+                    limiterErrors.put(entry.getKey(), "下发限速器失败，请查看后台日志后重试");
                 }
             }
         }
@@ -241,7 +242,7 @@ public class PackageGroupReconciler {
                 applied.add(new Applied(line, applyLine(line, node, online, enabled, limiter, limiterErrors.get(owner), busyPorts)));
             } catch (RuntimeException e) {
                 log.warn("套餐线路同步失败，用户 {}，线路 {}", owner.userId(), line.key(), e);
-                applied.add(new Applied(line, new LineResult(Outcome.UNCHANGED, "线路同步失败：" + e.getMessage(), !online)));
+                applied.add(new Applied(line, new LineResult(Outcome.UNCHANGED, "线路同步遇到内部错误，请查看后台日志后重试", !online)));
             }
         }
 
@@ -252,7 +253,8 @@ public class PackageGroupReconciler {
                 var response = inbound.pushNodeConfig(nodeId);
                 if (response.getCode() != 0) pushError = response.getMsg();
             } catch (RuntimeException e) {
-                pushError = "下发 sing-box 配置失败：" + e.getMessage();
+                log.warn("套餐 sing-box 配置下发失败，节点 {}", nodeId, e);
+                pushError = "下发 sing-box 配置失败，请查看后台日志后重试";
             }
         }
         for (Applied operation : applied) {

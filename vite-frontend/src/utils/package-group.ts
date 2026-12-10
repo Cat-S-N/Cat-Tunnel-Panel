@@ -53,6 +53,28 @@ export function endOfDayTimestampFromIso(isoDate: string | null | undefined): nu
   return d.getTime();
 }
 
+export function countPackageSyncIssues(results?: { syncStatus: string }[]): number {
+  return results?.filter(({ syncStatus }) => syncStatus === "partial" || syncStatus === "failed").length ?? 0;
+}
+
+/** 分配时由服务端计算默认到期；显式留空表示永久。 */
+export function packageAssignmentExpiry(isoDate: string | null, useDefault: boolean): number | null {
+  return useDefault ? null : endOfDayTimestampFromIso(isoDate);
+}
+
+/** 只提交改过的日期和启停，避免改额度时重算到期，或续费时把到期暂停写回。 */
+export function packageBindingTermPatch(
+  original: { expTime: number | null; status: number },
+  isoDate: string | null,
+  status: number,
+): { expTime?: number; status?: number } {
+  const expiryChanged = formatLocalIsoDate(original.expTime) !== (isoDate ?? "");
+  return {
+    ...(expiryChanged ? { expTime: endOfDayTimestampFromIso(isoDate) } : {}),
+    ...(status !== original.status ? { status } : {}),
+  };
+}
+
 /** 按套餐默认有效天数计算预填的本地 ISO 日期；<= 0 时返回 null（永久）。 */
 export function computeDefaultExpIsoDate(
   defaultDurationDays?: number | null,

@@ -37,12 +37,15 @@ import type {
 import {
   addDaysToExpIsoDate,
   computeDefaultExpIsoDate,
+  packageAssignmentExpiry,
+  packageBindingTermPatch,
   endOfDayTimestampFromIso,
   formatLocalIsoDate,
   formatPackageDateTime,
   formatPackageExpTime,
   getPackageExpiryMeta,
   getSyncStatusMeta,
+  countPackageSyncIssues,
 } from "@/utils/package-group";
 
 interface PackageGroupMembersModalProps {
@@ -74,6 +77,7 @@ export function PackageGroupMembersModal({
   const [selectedUserIds, setSelectedUserIds] = useState<number[]>([]);
   const [userSearchText, setUserSearchText] = useState("");
   const [assignExpIso, setAssignExpIso] = useState<string | null>(null);
+  const [assignUsesDefaultExpiry, setAssignUsesDefaultExpiry] = useState(true);
   const [assignSpeedId, setAssignSpeedId] = useState<string>("inherit");
   const [assignLineFlow, setAssignLineFlow] = useState<string>("");
   const [assigning, setAssigning] = useState(false);
@@ -146,7 +150,8 @@ export function PackageGroupMembersModal({
     setExpandedErrorId(null);
     setSelectedUserIds([]);
     setUserSearchText("");
-    setAssignExpIso(computeDefaultExpIsoDate(group.defaultDurationDays));
+    setAssignExpIso(null);
+    setAssignUsesDefaultExpiry(true);
     setAssignSpeedId("inherit");
     setAssignLineFlow("");
     setLastAssignResults(null);
@@ -208,7 +213,7 @@ export function PackageGroupMembersModal({
       const res = await assignUsersToPackageGroup({
         groupId: activeGroup.id,
         userIds: selectedUserIds,
-        expTime: assignExpIso ? endOfDayTimestampFromIso(assignExpIso) : 0,
+        expTime: packageAssignmentExpiry(assignExpIso, assignUsesDefaultExpiry),
         speedId: assignSpeedId === "inherit" ? null : Number(assignSpeedId),
         lineFlow: parsedLineFlow,
       });
@@ -252,6 +257,8 @@ export function PackageGroupMembersModal({
         const count = res.data?.triggeredCount ?? 0;
         if (count === 0) {
           toast.success(onlyFailed ? "当前没有需要重试的异常成员" : "当前没有需要同步的成员");
+        } else if (countPackageSyncIssues(res.data?.results)) {
+          toast.error(`${countPackageSyncIssues(res.data?.results)} 位成员仍有线路同步异常`);
         } else {
           toast.success(
             res.data?.async
@@ -283,7 +290,11 @@ export function PackageGroupMembersModal({
         status: nextStatus,
       });
       if (res.code === 0) {
-        toast.success(nextStatus === 1 ? `已启用「${member.userName}」的套餐绑定` : `已停用「${member.userName}」的套餐绑定`);
+        if (nextStatus === 1 && res.data?.status === 0) {
+          toast.error("套餐绑定已到期，请先续费");
+        } else {
+            toast.success(nextStatus === 1 ? `已启用「${member.userName}」的套餐绑定` : `已停用「${member.userName}」的套餐绑定`);
+        }
         await loadDetail(activeGroup.id, false);
         onChanged();
       } else {
@@ -306,7 +317,11 @@ export function PackageGroupMembersModal({
         userId: member.userId,
       });
       if (res.code === 0) {
-        toast.success(res.data?.async ? `已提交「${member.userName}」进入同步队列` : `已完成「${member.userName}」的对账同步`);
+        if (countPackageSyncIssues(res.data?.results)) {
+          toast.error(res.data?.results?.[0]?.error || "套餐线路仍有同步异常");
+        } else {
+          toast.success(res.data?.async ? `已提交「${member.userName}」进入同步队列` : `已完成「${member.userName}」的对账同步`);
+        }
         await loadDetail(activeGroup.id, false);
         onChanged();
       } else {
@@ -345,8 +360,7 @@ export function PackageGroupMembersModal({
         id: editingMember.id,
         groupId: activeGroup.id,
         userId: editingMember.userId,
-        status: editStatus,
-        expTime: editExpIso ? endOfDayTimestampFromIso(editExpIso) : 0,
+        ...packageBindingTermPatch(editingMember, editExpIso, editStatus),
         speedId: editSpeedId === "inherit" ? null : Number(editSpeedId),
         lineFlow: parsedLineFlow,
       });
@@ -466,9 +480,10 @@ export function PackageGroupMembersModal({
 
                 <DatePicker
                   size="sm"
-                  label="到期日期（留空 = 永久，当日 23:59:59 生效）"
+                  label="自定义到期日期（当日 23:59:59）"
                   value={assignExpIso ? (parseDate(assignExpIso) as any) : null}
                   onChange={(d: any) => {
+                    setAssignUsesDefaultExpiry(false);
                     if (d) {
                       setAssignExpIso(
                         `${d.year}-${String(d.month).padStart(2, "0")}-${String(d.day).padStart(2, "0")}`,
@@ -480,6 +495,11 @@ export function PackageGroupMembersModal({
                   showMonthAndYearPickers
                   className="cursor-pointer"
                 />
+                <div className="flex flex-wrap gap-2 items-center text-xs text-default-600">
+                  <span>{assignUsesDefaultExpiry
+                    ? (activeGroup?.defaultDurationDays ? `套餐默认 ${activeGroup.defaultDurationDays} 天` : "套餐默认永久")
+                    : (assignExpIso ? "自定义到期" : "永久")}</span>
+                </div>
 
                 <Select
                   size="sm"
@@ -497,6 +517,7 @@ export function PackageGroupMembersModal({
                     >
                       继承套餐默认 ({activeGroup?.defaultSpeedName || "不限速"})
                     </SelectItem>,
+                    <SelectItem key="0" textValue="不限速">不限速</SelectItem>,
                     ...speedLimits.map((s) => (
                       <SelectItem key={String(s.id)} textValue={s.name}>
                         {s.name}
@@ -524,23 +545,15 @@ export function PackageGroupMembersModal({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-xs text-default-500">快捷到期：</span>
-                  {(activeGroup?.defaultDurationDays ?? 0) > 0 && (
-                    <Button
-                      size="sm"
-                      variant="flat"
-                      className="h-6 min-w-0 px-2 text-xs"
-                      onPress={() =>
-                        setAssignExpIso(computeDefaultExpIsoDate(activeGroup?.defaultDurationDays))
-                      }
-                    >
-                      默认 {activeGroup?.defaultDurationDays} 天
-                    </Button>
-                  )}
+                  <Button size="sm" variant="flat" className="h-6 min-w-0 px-2 text-xs" onPress={() => {
+                    setAssignExpIso(null);
+                    setAssignUsesDefaultExpiry(true);
+                  }}>使用套餐默认</Button>
                   <Button
                     size="sm"
                     variant="flat"
                     className="h-6 min-w-0 px-2 text-xs"
-                    onPress={() => setAssignExpIso(computeDefaultExpIsoDate(30))}
+                    onPress={() => { setAssignExpIso(computeDefaultExpIsoDate(30)); setAssignUsesDefaultExpiry(false); }}
                   >
                     30天
                   </Button>
@@ -548,7 +561,7 @@ export function PackageGroupMembersModal({
                     size="sm"
                     variant="flat"
                     className="h-6 min-w-0 px-2 text-xs"
-                    onPress={() => setAssignExpIso(computeDefaultExpIsoDate(90))}
+                    onPress={() => { setAssignExpIso(computeDefaultExpIsoDate(90)); setAssignUsesDefaultExpiry(false); }}
                   >
                     90天
                   </Button>
@@ -556,7 +569,7 @@ export function PackageGroupMembersModal({
                     size="sm"
                     variant="flat"
                     className="h-6 min-w-0 px-2 text-xs"
-                    onPress={() => setAssignExpIso(null)}
+                    onPress={() => { setAssignExpIso(null); setAssignUsesDefaultExpiry(false); }}
                   >
                     设为永久
                   </Button>
@@ -930,6 +943,7 @@ export function PackageGroupMembersModal({
                 >
                   继承套餐默认 ({activeGroup?.defaultSpeedName || "不限速"})
                 </SelectItem>,
+                <SelectItem key="0" textValue="不限速">不限速</SelectItem>,
                 ...speedLimits.map((s) => (
                   <SelectItem key={String(s.id)} textValue={s.name}>
                     {s.name}
