@@ -1,4 +1,28 @@
 import Network from './network';
+import type {
+  AssignUsersToPackageGroupPayload,
+  AssignUsersToPackageGroupResponse,
+  AvailablePackageLine,
+  NodeUserLineItem,
+  PackageGroupCreatePayload,
+  PackageGroupDeleteResponse,
+  PackageGroupDetail,
+  PackageGroupItemsSavePayload,
+  PackageGroupItemsSaveResponse,
+  PackageGroupListParams,
+  PackageGroupMemberDto,
+  PackageGroupSummary,
+  PackageGroupUpdatePayload,
+  PackageGroupUpdateResponse,
+  PackageReleaseMode,
+  SyncPackageGroupPayload,
+  SyncPackageGroupResponse,
+  UnassignUserFromPackageGroupPayload,
+  UnassignUserFromPackageGroupResponse,
+  UpdateUserPackageBindingPayload,
+  UserLinesPayload,
+  UserPackageBadge,
+} from '@/types/package-group';
 
 // 登陆相关接口
 export interface LoginData {
@@ -113,7 +137,7 @@ export const resetSubToken = (data: { userId: number; nodeId?: number; landingId
 export const resetSocksPassword = (id: number) => Network.post("/inbound/reset-socks-password", { id });
 export const testSocksNode = (id: number) => Network.post("/inbound/test-socks", { id });
 export const getNodeUsers = (nodeId: number, landingId?: number | null) =>
-  Network.post("/inbound/node-users", { nodeId, landingId: landingId ?? null }, { retryable: true });
+  Network.post<NodeUserLineItem[]>("/inbound/node-users", { nodeId, landingId: landingId ?? null }, { retryable: true });
 // 按【线路】操作(线路 = 车友 × 机器 × 落地;landingId 传 null 表示这台机器的直连)。
 // unassignInboundUser 取消的是单个协议,一条线路有六个,挨个点太蠢。
 export const setLineStatus = (userId: number, nodeId: number, landingId: number | null, status: number) =>
@@ -147,9 +171,45 @@ export const updateLanding = (data: { id: number; name: string; link: string; re
 export const deleteLanding = (id: number) => Network.post("/landing/delete", { id });
 
 // 订阅按线路(车友×机器):一个车友的所有订阅线路
-export const getUserLines = (userId: number) => Network.post("/inbound/user-lines", { userId }, { retryable: true });
+export const getUserLines = (userId: number) => Network.post<UserLinesPayload>("/inbound/user-lines", { userId }, { retryable: true });
 // 车友自助:取我自己的订阅线路(不需要管理员权限)
-export const getMyLines = () => Network.post("/inbound/my-lines", {}, { retryable: true });
+export const getMyLines = () => Network.post<UserLinesPayload>("/inbound/my-lines", {}, { retryable: true });
+
+// 套餐小组（Package Group）相关接口 - 全部使用POST请求，只读查询启用 retryable
+export const getPackageGroupList = (params: PackageGroupListParams = {}) =>
+  Network.post<PackageGroupSummary[]>("/package-group/list", params, { retryable: true });
+export const getPackageGroupDetail = (id: number) =>
+  Network.post<PackageGroupDetail>("/package-group/detail", { id }, { retryable: true });
+export const createPackageGroup = (data: PackageGroupCreatePayload) =>
+  Network.post<PackageGroupSummary>("/package-group/create", data);
+export const updatePackageGroup = (data: PackageGroupUpdatePayload) =>
+  Network.post<PackageGroupUpdateResponse>("/package-group/update", data);
+export const deletePackageGroup = (id: number, releaseMode: PackageReleaseMode = "delete") =>
+  Network.post<PackageGroupDeleteResponse>("/package-group/delete", { id, releaseMode });
+export const getAvailablePackageLines = () =>
+  Network.post<AvailablePackageLine[]>("/package-group/available-lines", {}, { retryable: true });
+export const savePackageGroupItems = (data: PackageGroupItemsSavePayload) =>
+  Network.post<PackageGroupItemsSaveResponse>("/package-group/items/save", data);
+export const assignUsersToPackageGroup = (data: AssignUsersToPackageGroupPayload) =>
+  Network.post<AssignUsersToPackageGroupResponse>("/package-group/assign-users", data);
+export const unassignUserFromPackageGroup = (data: UnassignUserFromPackageGroupPayload) =>
+  Network.post<UnassignUserFromPackageGroupResponse>("/package-group/unassign-user", {
+    groupId: data.groupId,
+    userId: data.userId,
+    releaseMode: data.releaseMode ?? "delete",
+  });
+export const updateUserPackageBinding = (data: UpdateUserPackageBindingPayload) =>
+  Network.post<PackageGroupMemberDto>("/package-group/user-binding/update", data);
+export const getUserPackageGroups = (userId: number) =>
+  Network.post<PackageGroupMemberDto[]>("/package-group/user-groups", { userId }, { retryable: true });
+export const getUserPackageBadges = (userIds?: number[]) =>
+  Network.post<Record<string, UserPackageBadge[]>>(
+    "/package-group/user-badges",
+    userIds ? { userIds } : {},
+    { retryable: true },
+  );
+export const syncPackageGroup = (data: SyncPackageGroupPayload) =>
+  Network.post<SyncPackageGroupResponse>("/package-group/sync", data);
 
 // 版本信息 / 更新检查(后端拿构建时注入的 commit 跟 GitHub main 比)
 export const getVersionInfo = (refresh = false) =>

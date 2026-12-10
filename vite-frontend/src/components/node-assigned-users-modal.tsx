@@ -18,6 +18,7 @@ import { getSubBase } from "@/utils/sub-base";
 import { SubQrToggle } from "@/components/sub-qr";
 import { SocksNodesSection, SocksNodeItem } from "@/components/socks-nodes-card";
 import { SubAccessLogsPanel } from "@/components/sub-access-logs-panel";
+import { getLinePackageGrantWarning } from "@/utils/package-group";
 
 const GB = 1024 * 1024 * 1024;
 const fmtGB = (bytes: number) => `${((bytes || 0) / GB).toFixed(2)} GB`;
@@ -125,6 +126,12 @@ export function NodeAssignedUsersModal({
     if (!kw) return true;
     const baseFields = [u.userName, u.remark, u.tunnelName];
     if (baseFields.some((f) => String(f || "").toLowerCase().includes(kw))) return true;
+    if (
+      Array.isArray(u.grantedByPackages) &&
+      u.grantedByPackages.some((pkgName: string) => String(pkgName || "").toLowerCase().includes(kw))
+    ) {
+      return true;
+    }
     if (
       Array.isArray(u.protocols) &&
       u.protocols.some(
@@ -247,6 +254,23 @@ export function NodeAssignedUsersModal({
                       👤 {ln.userName}
                     </button>
                     {stopped && <Chip size="sm" color="danger" variant="flat">已停用</Chip>}
+                    {Array.isArray(ln.grantedByPackages) &&
+                      ln.grantedByPackages.map((pkgName: string) => (
+                        <Chip
+                          key={pkgName}
+                          size="sm"
+                          color="secondary"
+                          variant="flat"
+                          title="该线路由超级管理员通过套餐小组授予，请勿随意手工删停"
+                        >
+                          📦 套餐：{pkgName}
+                        </Chip>
+                      ))}
+                    {ln.hasManualGrant && Array.isArray(ln.grantedByPackages) && ln.grantedByPackages.length > 0 && (
+                      <Chip size="sm" color="default" variant="flat">
+                        手工分配
+                      </Chip>
+                    )}
                     <Chip size="sm" variant="flat" color={flowColor}>
                       流量 {fmtGB(ln.flow)} / {ln.quotaGb > 0 ? `${ln.quotaGb} GB (${Math.round(flowRatio * 100)}%)` : "不限"}
                     </Chip>
@@ -342,6 +366,10 @@ export function NodeAssignedUsersModal({
                           color={stopped ? "success" : "warning"}
                           onPress={async () => {
                             const to = stopped ? 1 : 0;
+                            const pkgWarn = getLinePackageGrantWarning(ln.grantedByPackages, "停用");
+                            if (to === 0 && pkgWarn) {
+                              if (!confirm(`确定停用「${ln.userName}」在此节点的线路？${pkgWarn}`)) return;
+                            }
                             const res = await setLineStatus(ln.userId, ln.nodeId, ln.landingId ?? null, to);
                             if (res.code === 0) {
                               toast.success(to === 0 ? "已停用" : "已恢复");
@@ -358,7 +386,8 @@ export function NodeAssignedUsersModal({
                           variant="light"
                           color="danger"
                           onPress={async () => {
-                            if (!confirm(`确定彻底收回「${ln.userName}」在此节点的全部 ${ln.protocolCount} 个协议？`)) return;
+                            const pkgWarn = getLinePackageGrantWarning(ln.grantedByPackages, "删除");
+                            if (!confirm(`确定彻底收回「${ln.userName}」在此节点的全部 ${ln.protocolCount} 个协议？${pkgWarn}`)) return;
                             const res = await deleteLine(ln.userId, ln.nodeId, ln.landingId ?? null);
                             if (res.code === 0) {
                               toast.success("已收回该用户线路");
@@ -385,7 +414,8 @@ export function NodeAssignedUsersModal({
                           color={p.protocol === "socks" ? "warning" : "secondary"}
                           onClose={async () => {
                             const label = `${p.protocol.toUpperCase()}${p.remark ? ` (${p.remark})` : ""}`;
-                            if (!confirm(`确定单独收回「${ln.userName}」的 ${label} 协议？`)) return;
+                            const pkgWarn = getLinePackageGrantWarning(ln.grantedByPackages, "删除单协议");
+                            if (!confirm(`确定单独收回「${ln.userName}」的 ${label} 协议？${pkgWarn}`)) return;
                             const res = await unassignInboundUser(p.id);
                             if (res.code === 0) {
                               toast.success(`已收回 ${label}`);
@@ -418,7 +448,8 @@ export function NodeAssignedUsersModal({
                       }}
                       onRemove={async (item) => {
                         if (item.inboundUserId == null) return;
-                        if (!confirm(`确定收回「${ln.userName}」的 SOCKS5 代理？`)) return;
+                        const pkgWarn = getLinePackageGrantWarning(ln.grantedByPackages, "删除 SOCKS5 代理");
+                        if (!confirm(`确定收回「${ln.userName}」的 SOCKS5 代理？${pkgWarn}`)) return;
                         const res = await unassignInboundUser(item.inboundUserId);
                         if (res.code === 0) {
                           toast.success("已收回 SOCKS5 代理");
