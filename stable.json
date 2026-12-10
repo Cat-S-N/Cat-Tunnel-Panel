@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "sourceCommit": "c5d7b692519ac19f966afdc40ff12ad3a34f503b",
+  "sourceCommit": "21764f6ab02bd3f277ee37058f6499a77b87b5a7",
   "platforms": [
     "linux/amd64",
     "linux/arm64"
@@ -8,13 +8,13 @@
   "images": {
     "frontend": {
       "repository": "ghcr.io/cat-s-n/vite-frontend",
-      "digest": "sha256:9a90730a1f8c465551c8770eb5ba7f4c0b383888e47b9b99c693ca9a05491ce6",
-      "reference": "ghcr.io/cat-s-n/vite-frontend@sha256:9a90730a1f8c465551c8770eb5ba7f4c0b383888e47b9b99c693ca9a05491ce6"
+      "digest": "sha256:e26f4e671318b6ab5192313960683eaa5ead1847c36ec9d2f300e3fc22401190",
+      "reference": "ghcr.io/cat-s-n/vite-frontend@sha256:e26f4e671318b6ab5192313960683eaa5ead1847c36ec9d2f300e3fc22401190"
     },
     "backend": {
       "repository": "ghcr.io/cat-s-n/springboot-backend",
-      "digest": "sha256:2d965eb3c0f5bbd84116499bbac2abc48ee547f47c489119225d9086474a35fc",
-      "reference": "ghcr.io/cat-s-n/springboot-backend@sha256:2d965eb3c0f5bbd84116499bbac2abc48ee547f47c489119225d9086474a35fc"
+      "digest": "sha256:34a4b62cc4c551f81365fd4cbf85d0ce306f60ed7c826e0850c8c31780674524",
+      "reference": "ghcr.io/cat-s-n/springboot-backend@sha256:34a4b62cc4c551f81365fd4cbf85d0ce306f60ed7c826e0850c8c31780674524"
     }
   }
 }
