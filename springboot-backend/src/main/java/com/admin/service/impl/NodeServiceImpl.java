@@ -1,5 +1,7 @@
 package com.admin.service.impl;
 
+import com.admin.service.packagegroup.PackageGroupStore;
+
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
 import com.admin.common.dto.GostDto;
@@ -40,6 +42,9 @@ import org.springframework.beans.factory.annotation.Value;
  */
 @Service
 public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements NodeService {
+
+    @javax.annotation.Resource
+    private PackageGroupStore packageGroupStore;
 
     // ========== 常量定义 ==========
     
@@ -226,6 +231,12 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
      */
     @Override
     public R deleteNode(Long id) {
+        synchronized (packageGroupStore == null ? this : packageGroupStore) {
+            return deleteNodeWithGrants(id);
+        }
+    }
+
+    private R deleteNodeWithGrants(Long id) {
         // 1. 验证节点是否存在
         Node node = this.getById(id);
         if (node == null) {
@@ -243,6 +254,7 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
         if (result) {
             // 这台节点报过的 IPv6 等内存记录一并丢掉
             com.admin.common.utils.WebSocketServer.forgetNodeV6(id);
+            if (packageGroupStore != null) packageGroupStore.deleteNode(id);
         }
         return result ? R.ok(SUCCESS_DELETE_MSG) : R.err(ERROR_DELETE_MSG);
     }

@@ -13,7 +13,9 @@ import com.admin.common.utils.WebSocketServer;
 import com.admin.entity.*;
 import com.admin.mapper.ForwardMapper;
 import com.admin.mapper.InboundMapper;
+import com.admin.mapper.InboundUserMapper;
 import com.admin.service.*;
+import com.admin.service.packagegroup.PackageGroupStore;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -85,6 +87,12 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
     // 合体面板:转发端口分配需避开协议入站占用的 sing-box 本机口
     @Resource
     private InboundMapper inboundMapper;
+
+    @Resource
+    private InboundUserMapper inboundUserMapper;
+
+    @Resource
+    private PackageGroupStore packageGroupStore;
 
 
     @Override
@@ -483,8 +491,15 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
 
     @Override
     public R deleteForward(Long id) {
-        // 1. 获取当前用户信息
-        UserInfo currentUser = getCurrentUserInfo();
+        return deleteForward(id, getCurrentUserInfo());
+    }
+
+    @Override
+    public R deleteForwardAsSystem(Long id) {
+        return deleteForward(id, new UserInfo(null, ADMIN_ROLE_ID, "system"));
+    }
+
+    private R deleteForward(Long id, UserInfo currentUser) {
 
         // 2. 检查转发是否存在
         Forward forward = validateForwardExists(id, currentUser);
@@ -531,6 +546,16 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
         } else {
             return R.err("端口转发删除失败");
         }
+    }
+
+    @Override
+    public R pauseForwardAsSystem(Long id) {
+        R result = changeForwardStatus(id, FORWARD_STATUS_PAUSED, "暂停", "PauseService",
+                new UserInfo(null, ADMIN_ROLE_ID, "system"));
+        if (result.getCode() == 0) {
+            accountPauseStore.remove(id);
+        }
+        return result;
     }
 
     @Override
@@ -582,9 +607,42 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
                 && f.getExpTime() < System.currentTimeMillis()) {
             return R.err("该转发已到期,无法恢复");
         }
+        if (f != null && packageGroupStore != null) {
+            synchronized (packageGroupStore) {
+                R packageResult = resumePackageForward(f);
+                if (packageResult != null) return packageResult;
+            }
+        }
         // 定时任务线程没有请求,getCurrentUserInfo 会空指针 —— 直接按管理员身份走同一套流程
         return changeForwardStatus(id, FORWARD_STATUS_ACTIVE, "恢复", "ResumeService",
                 new UserInfo(null, ADMIN_ROLE_ID, "system"));
+    }
+
+    private R resumePackageForward(Forward forward) {
+        InboundUser assignment = inboundUserMapper.selectOne(new QueryWrapper<InboundUser>()
+                .eq("gost_forward_id", forward.getId()).last("LIMIT 1"));
+        if (assignment == null) return null;
+        Inbound protocol = inboundMapper.selectById(assignment.getInboundId());
+        if (protocol == null) return null;
+        var line = PackageGroupStore.LineKey.of(protocol.getNodeId(), protocol.getLandingId());
+        long userId = assignment.getUserId();
+        if (!packageGroupStore.ownsProtocol(userId, line, protocol.getId())) return null;
+        var origins = packageGroupStore.sources(List.of(userId), System.currentTimeMillis())
+                .line(userId, line.nodeId(), line.inboundLandingId());
+        if (!origins.activePackage() || Integer.valueOf(0).equals(assignment.getStatus())) {
+            return R.err("套餐协议已暂停");
+        }
+        Tunnel tunnel = validateTunnel(forward.getTunnelId());
+        if (tunnel == null || !Integer.valueOf(TUNNEL_STATUS_ACTIVE).equals(tunnel.getStatus())) {
+            return R.err("隧道不存在或已禁用，无法恢复服务");
+        }
+        // 账号或线路流量恢复时，使用对账器在暂停期间写入的限速和有效期。
+        forward.setStatus(FORWARD_STATUS_ACTIVE);
+        R result = repushPackageForward(forward);
+        if (result.getCode() != 0) return result;
+        this.update(new UpdateWrapper<Forward>().eq("id", forward.getId())
+                .set("status", FORWARD_STATUS_ACTIVE).set("updated_time", System.currentTimeMillis()));
+        return R.ok();
     }
 
     @Override
@@ -718,10 +776,12 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
             return R.err(operation + "服务失败：" + GostDeleteFallback.withResaveHint(gostResult.getMsg()));
         }
 
-        // 9. 更新转发状态
-        forward.setStatus(targetStatus);
-        forward.setUpdatedTime(System.currentTimeMillis());
-        boolean result = this.updateById(forward);
+        // 只写状态，保留 GOST 往返期间节点上报的流量。
+        Forward statusUpdate = new Forward();
+        statusUpdate.setId(forward.getId());
+        statusUpdate.setStatus(targetStatus);
+        statusUpdate.setUpdatedTime(System.currentTimeMillis());
+        boolean result = this.updateById(statusUpdate);
 
         return result ? R.ok("服务已" + operation) : R.err("更新状态失败");
     }
@@ -1839,7 +1899,7 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
 
     public void updateForwardA(Forward forward) {
         // 和以前一样只重推、不补停:调用方(续费)自己决定之后是恢复还是停
-        repush(forward, false);
+        repush(forward, false, false);
     }
 
     /**
@@ -1850,10 +1910,15 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
      */
     @Override
     public R repushForward(Forward forward) {
-        return repush(forward, true);
+        return repush(forward, true, false);
     }
 
-    private R repush(Forward forward, boolean repauseIfPaused) {
+    @Override
+    public R repushPackageForward(Forward forward) {
+        return repush(forward, false, true);
+    }
+
+    private R repush(Forward forward, boolean repauseIfPaused, boolean packageLine) {
         Tunnel tunnel = validateTunnel(forward.getTunnelId());
         if (tunnel == null) {
             return R.err("隧道不存在");
@@ -1864,7 +1929,7 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
             return R.err(nodeInfo.getErrorMessage());
         }
         Integer limiter;
-        if (userTunnel == null) {
+        if (packageLine || userTunnel == null) {
             limiter = null;
         } else {
             limiter = userTunnel.getSpeedId();

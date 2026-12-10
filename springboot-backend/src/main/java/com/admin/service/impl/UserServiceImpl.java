@@ -1,5 +1,7 @@
 package com.admin.service.impl;
 
+import com.admin.service.packagegroup.PackageGroupStore;
+
 import cloud.tianai.captcha.application.ImageCaptchaApplication;
 import cloud.tianai.captcha.spring.plugins.secondary.SecondaryVerificationApplication;
 import cn.hutool.core.map.MapUtil;
@@ -44,6 +46,9 @@ import java.util.Objects;
 @Slf4j
 @Service
 public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements UserService {
+
+    @javax.annotation.Resource
+    private PackageGroupStore packageGroupStore;
 
     // ========== 常量定义 ==========
     
@@ -677,6 +682,12 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
      */
     @Override
     public R deleteUser(Long id) {
+        synchronized (packageGroupStore == null ? this : packageGroupStore) {
+            return deleteUserWithGrants(id);
+        }
+    }
+
+    private R deleteUserWithGrants(Long id) {
         // 1. 验证删除条件
         R deleteValidationResult = validateUserDeletion(id);
         if (deleteValidationResult.getCode() != 0) {
@@ -690,6 +701,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             accountPauseStore.removeByUser(id);
             // 3. 删除用户
             boolean result = this.removeById(id);
+            if (result && packageGroupStore != null) packageGroupStore.deleteUser(id);
             return result ? R.ok(SUCCESS_DELETE_MSG) : R.err(ERROR_DELETE_FAILED);
             
         } catch (Exception e) {
