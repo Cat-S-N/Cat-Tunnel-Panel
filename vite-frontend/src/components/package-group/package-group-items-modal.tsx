@@ -291,17 +291,20 @@ export function PackageGroupItemsModal({
                 size="sm"
                 color={checked ? (line.lineType === "relay" ? "warning" : "primary") : "default"}
                 variant={checked ? "solid" : "bordered"}
-                className="cursor-pointer select-none h-auto py-1"
+                className="cursor-pointer select-none h-auto max-w-full whitespace-normal py-1"
+                classNames={{ content: "min-w-0" }}
                 onClick={() => toggleLine(line)}
               >
-                <span className="inline-flex items-center gap-1.5">
+                <span className="flex items-center gap-1.5">
                   <span
                     className={`w-1.5 h-1.5 rounded-full shrink-0 ${online ? "bg-success" : "bg-danger"}`}
                     title={online ? "节点在线" : "节点离线"}
                   />
-                  <span>{checked ? "✓ " : ""}{line.lineLabel || line.nodeName}</span>
-                  <span className={`text-[10px] ${checked ? "opacity-85" : lowPort ? "text-warning" : "text-default-400"}`}>
-                    ({line.protocols?.length ?? line.inboundCount ?? 0}协议 · 余{line.availablePortCount}口)
+                  <span className="min-w-0 wrap-anywhere">
+                    {checked ? "✓ " : ""}{line.lineLabel || line.nodeName}{" "}
+                    <span className={`whitespace-nowrap text-[10px] ${checked ? "opacity-85" : lowPort ? "text-warning" : "text-default-400"}`}>
+                      ({line.protocols?.length ?? line.inboundCount ?? 0}协议 · 余{line.availablePortCount}口)
+                    </span>
                   </span>
                 </span>
               </Chip>
@@ -320,6 +323,9 @@ export function PackageGroupItemsModal({
       backdrop="blur"
       placement="center"
       scrollBehavior="inside"
+      classNames={{
+        base: "[@media(max-height:480px)]:my-2 [@media(max-height:480px)]:max-h-[calc(100%-1rem)]",
+      }}
       isDismissable={!saving}
     >
       <ModalContent>
@@ -371,7 +377,7 @@ export function PackageGroupItemsModal({
                 </div>
               </div>
 
-              <div className="tms-subpanel rounded-lg border border-default-200 p-3 space-y-4 max-h-72 overflow-y-auto">
+              <div className="tms-subpanel rounded-lg border border-default-200 p-3 space-y-4 max-h-[min(18rem,40dvh)] shrink-0 overflow-y-auto">
                 {renderLineSection("🖥️ 直连线路", directLines, "暂无可用直连线路")}
                 <div className="border-t border-divider pt-3">
                   {renderLineSection("🔀 中转线路", relayLines, "暂无可用中转线路")}
