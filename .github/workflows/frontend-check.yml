@@ -5,6 +5,7 @@ on:
     paths:
       - "vite-frontend/**"
       - "springboot-backend/**"
+      - "go-gost/**"
       - "tools/**"
       - "panel_install.sh"
       - ".github/workflows/frontend-check.yml"
@@ -52,3 +53,51 @@ jobs:
 
       - name: Test updater against isolated Docker Compose services
         run: bash tools/test-client-update.sh
+
+  relay-traffic-check:
+    name: Relay Traffic Accounting
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:5.7
+        env:
+          MYSQL_ROOT_PASSWORD: relay-fixture-root
+          MYSQL_DATABASE: relay_ratio_test
+          MYSQL_USER: relay_test
+          MYSQL_PASSWORD: relay-fixture-password
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd "mysqladmin ping --protocol=tcp -h 127.0.0.1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Run panel tests against the isolated MySQL service
+        working-directory: ./springboot-backend
+        env:
+          RELAY_RATIO_MYSQL_URL: jdbc:mysql://127.0.0.1:${{ job.services.mysql.ports[3306] }}/relay_ratio_test?useSSL=false&allowPublicKeyRetrieval=true
+          RELAY_RATIO_MYSQL_USER: relay_test
+          RELAY_RATIO_MYSQL_PASSWORD: relay-fixture-password
+        run: mvn -B test
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go-gost/go.mod
+          cache-dependency-path: go-gost/go.sum
+
+      - name: Run node traffic reporter tests with race detection
+        working-directory: ./go-gost
+        run: |
+          traffic_test_dir=$(mktemp -d)
+          go test -mod=mod -race -c -o "$traffic_test_dir/reporter.test" github.com/go-gost/x/service
+          printf '{}\n' > "$traffic_test_dir/config.json"
+          (cd "$traffic_test_dir" && ./reporter.test -test.v)

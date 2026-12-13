@@ -12,6 +12,8 @@ import toast from "react-hot-toast";
 import { toastResult } from "@/utils/partial-success";
 import {
   getInboundList,
+  getRelayTrafficRatios,
+  updateRelayTrafficRatio,
   createInbound,
   oneClickRelay,
   testLanding,
@@ -31,6 +33,7 @@ import { SubQr } from "@/components/sub-qr";
 import { SocksNodesSection, SocksNodeItem } from "@/components/socks-nodes-card";
 import { NodeAssignedUsersModal } from "@/components/node-assigned-users-modal";
 import { getSubBase } from "@/utils/sub-base";
+import { isAdmin } from "@/utils/auth";
 
 /**
  * 中转(前置机协议 + 落地出口)· 机器卡模式。
@@ -38,6 +41,7 @@ import { getSubBase } from "@/utils/sub-base";
  * 车友连的还是前置机的订阅,只是出口 IP 在落地那台。
  */
 export default function RelayPage() {
+  const canEditRatio = isAdmin();
   const [inbounds, setInbounds] = useState<any[]>([]);
   const [nodes, setNodes] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
@@ -46,6 +50,9 @@ export default function RelayPage() {
   const [searchKeyword, setSearchKeyword] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "online" | "offline">("all");
   const [protoFilter, setProtoFilter] = useState<string>("all");
+  const [trafficRatios, setTrafficRatios] = useState<Record<string, number> | null>(null);
+  const [ratioForm, setRatioForm] = useState<{ nodeId: number; landingId: number; title: string; value: string } | null>(null);
+  const [ratioSaving, setRatioSaving] = useState(false);
 
   const [buildOpen, setBuildOpen] = useState(false);
   const [buildForm, setBuildForm] = useState<any>({ nodeId: null, name: "", link: "", sni: DEFAULT_SNI });
@@ -206,9 +213,53 @@ export default function RelayPage() {
     }
   };
 
+  const saveRatio = async () => {
+    if (!ratioForm || ratioSaving) return;
+    const { nodeId, landingId, value } = ratioForm;
+    const text = value.trim();
+    const trafficRatio = text === "" ? null : Number(text);
+    if (trafficRatio !== null && (!/^\d+(?:\.\d)?$/.test(text) || trafficRatio > 100)) {
+      toast.error("流量倍率须在 0–100 之间，最多一位小数");
+      return;
+    }
+    setRatioSaving(true);
+    try {
+      const r = await updateRelayTrafficRatio({ nodeId, landingId, trafficRatio });
+      if (r.code !== 0) {
+        toast.error(r.msg || "保存倍率失败");
+        return;
+      }
+      setTrafficRatios((previous) => {
+        const next = { ...previous };
+        const key = `${nodeId}-${landingId}`;
+        if (trafficRatio === null) delete next[key];
+        else next[key] = trafficRatio;
+        return next;
+      });
+      setRatioForm(null);
+      toast.success("倍率已保存");
+    } catch {
+      toast.error("保存倍率失败");
+    } finally {
+      setRatioSaving(false);
+    }
+  };
+
   useEffect(() => {
     loadAll();
-  }, []);
+    if (canEditRatio) {
+      getRelayTrafficRatios().then((r) => {
+        if (r.code === 0) {
+          setTrafficRatios(Object.fromEntries((r.data || []).map(
+            (item: { nodeId: number; landingId: number; trafficRatio: number }) =>
+              [`${item.nodeId}-${item.landingId}`, item.trafficRatio],
+          )));
+        } else {
+          toast.error(r.msg || "加载流量倍率失败");
+        }
+      }).catch(() => toast.error("加载流量倍率失败"));
+    }
+  }, [canEditRatio]);
 
   const protoLabel = (p: string) =>
     (({ vless: "VLESS-Reality", trojan: "Trojan-Reality", vmess: "VMess", shadowsocks: "Shadowsocks-2022", hysteria2: "Hysteria2", tuic: "TUIC", anytls: "AnyTLS", socks: "SOCKS5", http: "HTTP", https: "HTTPS" } as any)[p] || p);
@@ -559,6 +610,7 @@ export default function RelayPage() {
           const l = landingById(ln.landingId);
           const landingName = l ? `${l.name}(${l.type})` : `落地#${ln.landingId}`;
           const online = n.status === 1;
+          const trafficRatio = trafficRatios?.[`${n.id}-${ln.landingId}`];
           const firstIp = n.ip ? String(n.ip).split(",")[0].trim() : (n.serverIp || "");
           return (
             <Card key={`${n.id}-${ln.landingId}`}>
@@ -572,6 +624,18 @@ export default function RelayPage() {
                 <div className="flex flex-wrap items-center gap-1 text-xs">
                   <span className="text-default-500">落地 →</span>
                   <Chip size="sm" variant="flat" color="warning">{landingName}</Chip>
+                  {trafficRatios !== null && (
+                    <Button
+                      size="sm"
+                      variant="light"
+                      onPress={() => setRatioForm({
+                        nodeId: n.id, landingId: ln.landingId, title: `${n.name} → ${landingName}`,
+                        value: trafficRatio == null ? "" : String(trafficRatio),
+                      })}
+                    >
+                      流量倍率 · {trafficRatio == null ? "沿用隧道" : `${trafficRatio}×`}
+                    </Button>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-1">
                   {ln.inbounds.map((ib: any) => (
@@ -903,6 +967,26 @@ export default function RelayPage() {
           <ModalFooter>
             <Button variant="light" onPress={() => setAddProtoOpen(false)}>取消</Button>
             <Button color="primary" isLoading={addProtoLoading} onPress={handleAddProto}>创建</Button>
+          </ModalFooter>
+        </ModalContent>
+      </Modal>
+      <Modal isOpen={ratioForm !== null} onClose={() => { if (!ratioSaving) setRatioForm(null); }}>
+        <ModalContent>
+          <ModalHeader>流量倍率（{ratioForm?.title}）</ModalHeader>
+          <ModalBody>
+            <Input
+              label="倍率"
+              inputMode="decimal"
+              value={ratioForm?.value ?? ""}
+              onValueChange={(value) => setRatioForm((previous) => previous && { ...previous, value })}
+              description="留空沿用隧道倍率。已升级节点从保存后的新采样区间开始使用设置。"
+              isDisabled={ratioSaving}
+              autoFocus
+            />
+          </ModalBody>
+          <ModalFooter>
+            <Button variant="light" isDisabled={ratioSaving} onPress={() => setRatioForm(null)}>取消</Button>
+            <Button color="primary" isLoading={ratioSaving} onPress={saveRatio}>保存</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

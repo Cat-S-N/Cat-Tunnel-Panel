@@ -69,6 +69,27 @@ public class SchemaMigration implements ApplicationRunner {
 
     /** 新增功能表按需建表（IF NOT EXISTS，异常只记日志，不阻塞面板启动） */
     private void ensureTables() {
+        execDdlQuietly("""
+                CREATE TABLE IF NOT EXISTS relay_traffic_ratio (
+                    id BIGINT NOT NULL AUTO_INCREMENT,
+                    node_id BIGINT NOT NULL,
+                    landing_id BIGINT NOT NULL,
+                    effective_at BIGINT NOT NULL,
+                    traffic_ratio DECIMAL(4,1) NULL,
+                    PRIMARY KEY (id),
+                    KEY idx_relay_ratio_history (node_id, landing_id, effective_at, id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """);
+        execDdlQuietly("""
+                CREATE TABLE IF NOT EXISTS traffic_report_cursor (
+                    node_id BIGINT NOT NULL,
+                    service_name VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                    stream_id CHAR(20) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                    last_sequence BIGINT NOT NULL,
+                    PRIMARY KEY (node_id, service_name, stream_id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """);
+
         execDdlQuietly("CREATE TABLE IF NOT EXISTS `sub_access_log` ("
                 + "`id` BIGINT NOT NULL AUTO_INCREMENT,"
                 + "`user_id` BIGINT NOT NULL COMMENT '车友ID',"

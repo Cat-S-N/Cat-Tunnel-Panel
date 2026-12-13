@@ -13,4 +13,9 @@ public class FlowDto {
 
     // 下载流量
     private Long d;
+
+    // 新版节点:服务实例、样本序号、采样区间开始时间(epoch ms)。重试原样发送。
+    private String stream;
+    private Long seq;
+    private Long startedAt;
 }

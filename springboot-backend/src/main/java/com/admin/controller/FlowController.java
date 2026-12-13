@@ -14,6 +14,7 @@ import com.admin.common.utils.GostDeleteFallback;
 import com.admin.common.utils.GostUtil;
 import com.admin.common.utils.OnlineTracker;
 import com.admin.entity.*;
+import com.admin.service.RelayTrafficStore;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -23,11 +24,12 @@ import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Resource;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.Date;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.Collectors;
+import java.util.regex.Pattern;
 
 /**
  * 流量上报控制器
@@ -44,10 +46,7 @@ import java.util.stream.Collectors;
  * 8. 检查转发状态，状态不为1时暂停对应转发
  * 9. 检查用户隧道权限状态，状态不为1时暂停对应转发
  * <p>
- * 并发安全解决方案：
- * 1. 使用UpdateWrapper进行数据库层面的原子更新操作，避免读取-修改-写入的竞态条件
- * 2. 使用synchronized锁确保同一用户/隧道的流量更新串行执行
- * 3. 这样可以避免相同用户相同隧道不同转发同时上报时流量统计丢失的问题
+ * 计数使用数据库原子增量。新版样本的序号和增量在同一事务提交。
  */
 @RestController
 @RequestMapping("/flow")
@@ -60,10 +59,11 @@ public class FlowController extends BaseController {
     private static final String DEFAULT_USER_TUNNEL_ID = "0";
     private static final long BYTES_TO_GB = 1024L * 1024L * 1024L;
 
-    // 用于同步相同用户和隧道的流量更新操作
-    private static final ConcurrentHashMap<String, Object> USER_LOCKS = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<String, Object> TUNNEL_LOCKS = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<String, Object> FORWARD_LOCKS = new ConcurrentHashMap<>();
+    private static final Pattern STREAM_ID = Pattern.compile("[0-9a-v]{20}");
+    private static final Pattern REPORTED_SERVICE = Pattern.compile("[0-9]+_[0-9]+_[0-9]+(?:_(?:tcp|udp|tls))?");
+
+    @Resource
+    RelayTrafficStore relayTraffic;
 
     // 缓存加密器实例，避免重复创建
     private static final ConcurrentHashMap<String, AESCrypto> CRYPTO_CACHE = new ConcurrentHashMap<>();
@@ -161,26 +161,33 @@ public class FlowController extends BaseController {
         // 回 ok 等于让它把这段流量悄悄扔掉。回别的,它会留着计数,等这条转发下一次有流量时连同新流量一起再报
         // (不会自己定时重报;这期间 gost 重启就丢)—— 比如换面板机切换时密钥还没对上,对上之后流量照样补进来
         // (2026-11-10,换面板机 1B 核源码 + Docker 实测)
-        if (!isValidNode(secret)) {
+        Node node = nodeService.getOne(new QueryWrapper<Node>().select("id").eq("secret", secret));
+        if (node == null) {
             return "unknown node";
         }
 
         // 2. 尝试解密数据
         String decryptedData = decryptIfNeeded(rawData, secret);
 
-        // 3. 解析为FlowDto列表
-        FlowDto flowDataList = JSONObject.parseObject(decryptedData, FlowDto.class);
-        if (flowDataList == null || flowDataList.getN() == null || flowDataList.getN().trim().isEmpty()) {
+        FlowDto sample = JSONObject.parseObject(decryptedData, FlowDto.class);
+        if (sample == null || sample.getN() == null || sample.getN().trim().isEmpty()) {
             return SUCCESS_RESPONSE;
         }
-        if (Objects.equals(flowDataList.getN(), "web_api")) {
+        if (Objects.equals(sample.getN(), "web_api")) {
             return SUCCESS_RESPONSE;
         }
 
-        // 记录日志(节点每几秒报一次,INFO 会把日志撑爆,改 DEBUG)
-        log.debug("节点上报流量数据{}", flowDataList);
-        // 4. 处理流量数据
-        return processFlowData(flowDataList);
+        log.debug("节点上报流量数据{}", sample);
+        boolean sequenced = sample.getStream() != null || sample.getSeq() != null || sample.getStartedAt() != null;
+        if (sequenced && (sample.getStream() == null || !STREAM_ID.matcher(sample.getStream()).matches()
+                || sample.getSeq() == null || sample.getSeq() <= 0
+                || sample.getStartedAt() == null || sample.getStartedAt() <= 0)) {
+            return "invalid sample";
+        }
+        if (sequenced && (sample.getN().length() > 96 || !REPORTED_SERVICE.matcher(sample.getN()).matches())) {
+            return SUCCESS_RESPONSE;
+        }
+        return processFlowData(sample, node, sequenced);
     }
 
     /**
@@ -238,33 +245,49 @@ public class FlowController extends BaseController {
     /**
      * 处理流量数据的核心逻辑
      */
-    private String processFlowData(FlowDto flowDataList) {
-        // 车友「在用」状态:只记内存,出任何错都不能影响下面的流量记账
-        try {
-            OnlineTracker.record(flowDataList.getN(), flowDataList.getU(), flowDataList.getD(), System.currentTimeMillis());
-        } catch (Exception e) {
-            log.debug("记录在用状态失败: {}", e.getMessage());
-        }
-        String[] serviceIds = parseServiceName(flowDataList.getN());
+    private String processFlowData(FlowDto sample, Node node, boolean sequenced) {
+        String[] serviceIds = parseServiceName(sample.getN());
         if (serviceIds.length < 3) {
             return SUCCESS_RESPONSE;
         }
         String forwardId = serviceIds[0];
         String userId = serviceIds[1];
         String userTunnelId = serviceIds[2];
-
         Forward forward = forwardService.getById(forwardId);
+        Tunnel tunnel = forward == null ? null : tunnelService.getById(forward.getTunnelId());
 
-        // 获取流量计费类型
-        int flowType = getFlowType(forward);
+        if (sequenced && (forward == null || tunnel == null || !Objects.equals(node.getId(), tunnel.getInNodeId())
+                || !userId.equals(String.valueOf(forward.getUserId())) || sample.getN().endsWith("_tls"))) {
+            // 已删除的转发或非入口的报告不计量；入口 TCP/UDP 各自独立采样。
+            return SUCCESS_RESPONSE;
+        }
 
-        //  处理流量倍率及单双向计算
-        FlowDto flowStats = filterFlowData(flowDataList, forward, flowType);
+        long rawU = sample.getU() == null ? 0L : sample.getU();
+        long rawD = sample.getD() == null ? 0L : sample.getD();
+        Runnable book = () -> {
+            BigDecimal override = null;
+            if (sequenced && DEFAULT_USER_TUNNEL_ID.equals(userTunnelId) && Objects.equals(tunnel.getType(), 1)) {
+                override = relayTraffic.overrideAt(forward.getId(), forward.getUserId(), node.getId(), sample.getStartedAt());
+            }
+            FlowDto flow = filterFlowData(sample, tunnel, override);
+            updateForwardFlow(forwardId, flow);
+            updateUserFlow(userId, flow);
+            updateUserTunnelFlow(userTunnelId, flow);
+        };
+        boolean booked = true;
+        if (sequenced) {
+            booked = relayTraffic.bookSample(node.getId(), sample.getN(), sample.getStream(), sample.getSeq(), book);
+        } else {
+            book.run();
+        }
 
-        // 先更新所有流量统计 - 确保流量数据的一致性
-        updateForwardFlow(forwardId, flowStats);
-        updateUserFlow(userId, flowStats);
-        updateUserTunnelFlow(userTunnelId, flowStats);
+        if (booked) {
+            try {
+                OnlineTracker.record(sample.getN(), rawU, rawD, System.currentTimeMillis());
+            } catch (Exception e) {
+                log.debug("记录在用状态失败: {}", e.getMessage());
+            }
+        }
 
         // 7. 检查和服务暂停操作
         String name = buildServiceName(forwardId, userId, userTunnelId);
@@ -346,9 +369,8 @@ public class FlowController extends BaseController {
                 return;
             }
             pauseLineForwards(iu.getUserId(), in.getNodeId(), in.getLandingId());
-            line.setStatus(0);
-            line.setUpdatedTime(System.currentTimeMillis());
-            inboundLineMapper.updateById(line);
+            inboundLineMapper.update(null, new UpdateWrapper<InboundLine>().eq("id", line.getId())
+                    .set("status", 0).set("updated_time", System.currentTimeMillis()));
             log.info("线路已停:user={} node={} landing={} 超额={} 到期={}",
                     iu.getUserId(), in.getNodeId(), in.getLandingId(), overFlow, expired);
         } catch (Exception e) {
@@ -380,8 +402,7 @@ public class FlowController extends BaseController {
                     continue;
                 }
             }
-            f.setStatus(0);
-            forwardService.updateById(f);
+            markForwardPaused(f);
         }
     }
 
@@ -521,8 +542,7 @@ public class FlowController extends BaseController {
                     continue;
                 }
             }
-            forward.setStatus(0);
-            forwardService.updateById(forward);
+            markForwardPaused(forward);
             if (wasRunning) {
                 stopped.add(forward);
             }
@@ -553,92 +573,58 @@ public class FlowController extends BaseController {
         return forward.getId() + "_" + forward.getUserId() + "_" + userTunnelId;
     }
 
-    private FlowDto filterFlowData(FlowDto flowDto, Forward forward, int flowType) {
-        long safeD = flowDto.getD() == null || flowDto.getD() < 0 ? 0L : flowDto.getD();
-        long safeU = flowDto.getU() == null || flowDto.getU() < 0 ? 0L : flowDto.getU();
-        flowDto.setD(safeD);
-        flowDto.setU(safeU);
-        if (forward != null) {
-            Tunnel tunnel = tunnelService.getById(forward.getTunnelId());
-            if (tunnel != null) {
-                BigDecimal trafficRatio = tunnel.getTrafficRatio() == null ? BigDecimal.ONE : tunnel.getTrafficRatio();
-
-                BigDecimal originalD = BigDecimal.valueOf(safeD);
-                BigDecimal originalU = BigDecimal.valueOf(safeU);
-
-                BigDecimal newD = originalD.multiply(trafficRatio);
-                BigDecimal newU = originalU.multiply(trafficRatio);
-
-                flowDto.setD(Math.max(0L, newD.longValue() * flowType));
-                flowDto.setU(Math.max(0L, newU.longValue() * flowType));
+    private FlowDto filterFlowData(FlowDto sample, Tunnel tunnel, BigDecimal override) {
+        long safeD = sample.getD() == null || sample.getD() < 0 ? 0L : sample.getD();
+        long safeU = sample.getU() == null || sample.getU() < 0 ? 0L : sample.getU();
+        if (tunnel != null) {
+            BigDecimal ratio = override != null ? override : tunnel.getTrafficRatio();
+            if (ratio == null) {
+                ratio = BigDecimal.ONE;
             }
+            int flowType = tunnel.getFlow() <= 0 ? 2 : tunnel.getFlow();
+            safeD = scaleBytes(safeD, ratio, flowType);
+            safeU = scaleBytes(safeU, ratio, flowType);
         }
-        return flowDto;
+        FlowDto flow = new FlowDto();
+        flow.setD(safeD);
+        flow.setU(safeU);
+        return flow;
     }
 
-    private int getFlowType(Forward forward) {
-        int defaultFlowType = 2;
-        if (forward == null) return defaultFlowType;
-        Tunnel tunnel = tunnelService.getById(forward.getTunnelId());
-        if (tunnel == null || tunnel.getFlow() <= 0) return defaultFlowType;
-        return tunnel.getFlow();
+    private long scaleBytes(long bytes, BigDecimal ratio, int flowType) {
+        // 保留先按倍率截断、再乘计费方向系数的顺序。超出 BIGINT 时让事务回滚。
+        BigDecimal scaled = BigDecimal.valueOf(bytes).multiply(ratio).setScale(0, RoundingMode.DOWN)
+                .max(BigDecimal.ZERO);
+        return scaled.multiply(BigDecimal.valueOf(flowType)).longValueExact();
+    }
+
+    private void markForwardPaused(Forward forward) {
+        forwardService.update(null, new UpdateWrapper<Forward>().eq("id", forward.getId()).set("status", 0));
+        forward.setStatus(0);
     }
 
     private void updateForwardFlow(String forwardId, FlowDto flowStats) {
-        // 对相同转发的流量更新进行同步，避免并发覆盖
-        synchronized (getForwardLock(forwardId)) {
-            UpdateWrapper<Forward> updateWrapper = new UpdateWrapper<>();
-            updateWrapper.eq("id", forwardId);
-            updateWrapper.setSql("in_flow = in_flow + " + flowStats.getD());
-            updateWrapper.setSql("out_flow = out_flow + " + flowStats.getU());
-
-            forwardService.update(null, updateWrapper);
-        }
+        UpdateWrapper<Forward> update = new UpdateWrapper<Forward>().eq("id", forwardId);
+        update.setSql("in_flow = in_flow + " + flowStats.getD());
+        update.setSql("out_flow = out_flow + " + flowStats.getU());
+        forwardService.update(null, update);
     }
 
     private void updateUserFlow(String userId, FlowDto flowStats) {
-        // 对相同用户的流量更新进行同步，避免并发覆盖
-        synchronized (getUserLock(userId)) {
-            UpdateWrapper<User> updateWrapper = new UpdateWrapper<>();
-            updateWrapper.eq("id", userId);
-
-            updateWrapper.setSql("in_flow = in_flow + " + flowStats.getD());
-            updateWrapper.setSql("out_flow = out_flow + " + flowStats.getU());
-
-            userService.update(null, updateWrapper);
-        }
+        UpdateWrapper<User> update = new UpdateWrapper<User>().eq("id", userId);
+        update.setSql("in_flow = in_flow + " + flowStats.getD());
+        update.setSql("out_flow = out_flow + " + flowStats.getU());
+        userService.update(null, update);
     }
 
     private void updateUserTunnelFlow(String userTunnelId, FlowDto flowStats) {
         if (Objects.equals(userTunnelId, DEFAULT_USER_TUNNEL_ID)) {
-            return; // 默认隧道不需要更新，返回成功
+            return;
         }
-
-        // 对相同用户隧道的流量更新进行同步，避免并发覆盖
-        synchronized (getTunnelLock(userTunnelId)) {
-            UpdateWrapper<UserTunnel> updateWrapper = new UpdateWrapper<>();
-            updateWrapper.eq("id", userTunnelId);
-            updateWrapper.setSql("in_flow = in_flow + " + flowStats.getD());
-            updateWrapper.setSql("out_flow = out_flow + " + flowStats.getU());
-            userTunnelService.update(null, updateWrapper);
-        }
-    }
-
-    private Object getUserLock(String userId) {
-        return USER_LOCKS.computeIfAbsent(userId, k -> new Object());
-    }
-
-    private Object getTunnelLock(String userTunnelId) {
-        return TUNNEL_LOCKS.computeIfAbsent(userTunnelId, k -> new Object());
-    }
-
-    private Object getForwardLock(String forwardId) {
-        return FORWARD_LOCKS.computeIfAbsent(forwardId, k -> new Object());
-    }
-
-    private boolean isValidNode(String secret) {
-        int nodeCount = nodeService.count(new QueryWrapper<Node>().eq("secret", secret));
-        return nodeCount > 0;
+        UpdateWrapper<UserTunnel> update = new UpdateWrapper<UserTunnel>().eq("id", userTunnelId);
+        update.setSql("in_flow = in_flow + " + flowStats.getD());
+        update.setSql("out_flow = out_flow + " + flowStats.getU());
+        userTunnelService.update(null, update);
     }
 
     private String[] parseServiceName(String serviceName) {

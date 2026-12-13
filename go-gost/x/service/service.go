@@ -366,6 +366,7 @@ func (s *defaultService) observeStats(ctx context.Context) {
 	}
 
 	var events []observer.Event
+	sampler := newTrafficSampler(s.name, s.status.CreateTime())
 
 	ticker := time.NewTicker(d)
 	defer ticker.Stop()
@@ -373,25 +374,36 @@ func (s *defaultService) observeStats(ctx context.Context) {
 	for {
 		select {
 		case <-ticker.C:
+			st := s.status.Stats()
+			if st == nil {
+				continue
+			}
 
-			// First, try to send any pending events
+			updated := st.IsUpdated()
+			inputBytes := st.Get(stats.KindInputBytes)
+			outputBytes := st.Get(stats.KindOutputBytes)
+			if meter, ok := st.(*xstats.Stats); ok {
+				if err := sampler.report(meter.TakeTraffic, func(sample TrafficReportItem) (bool, error) {
+					return sendTrafficReport(ctx, sample)
+				}); err != nil {
+					fmt.Printf("发送流量报告失败: %v", err)
+				}
+			} else if updated && (inputBytes > 0 || outputBytes > 0) {
+				// 外部 StatsOption 实现保留原上报格式。
+				if _, err := sendTrafficReport(ctx, TrafficReportItem{
+					N: s.name, U: int64(outputBytes), D: int64(inputBytes),
+				}); err != nil {
+					fmt.Printf("发送流量报告失败: %v", err)
+				}
+			}
+
 			if len(events) > 0 {
 				if err := s.options.observer.Observe(ctx, events); err == nil {
 					events = nil
 				}
 				continue
 			}
-
-			st := s.status.Stats()
-			if st == nil {
-				continue
-			}
-
-			isUpdated := st.IsUpdated()
-			if isUpdated {
-				inputBytes := st.Get(stats.KindInputBytes)
-				outputBytes := st.Get(stats.KindOutputBytes)
-
+			if updated {
 				evs := []observer.Event{
 					xstats.StatsEvent{
 						Kind:         "service",
@@ -403,22 +415,6 @@ func (s *defaultService) observeStats(ctx context.Context) {
 						TotalErrs:    st.Get(stats.KindTotalErrs),
 					},
 				}
-				if outputBytes > 0 || inputBytes > 0 {
-					reportItems := TrafficReportItem{
-						N: s.name,
-						U: int64(outputBytes),
-						D: int64(inputBytes),
-					}
-					success, err := sendTrafficReport(ctx, reportItems)
-					if err != nil {
-						fmt.Printf("发送流量报告失败: %v", err)
-					} else if success {
-						if xstats, ok := st.(*xstats.Stats); ok {
-							xstats.ResetTraffic(st.Get(stats.KindInputBytes)-inputBytes, st.Get(stats.KindOutputBytes)-outputBytes)
-						}
-					}
-				}
-
 				if err := s.options.observer.Observe(ctx, evs); err != nil {
 					fmt.Printf("发送观察器事件失败: %v", err)
 					events = evs

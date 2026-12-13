@@ -13,6 +13,7 @@ import (
 	"github.com/go-gost/x/config"
 	"github.com/go-gost/x/internal/util/crypto"
 	"github.com/go-gost/x/registry"
+	"github.com/rs/xid"
 )
 
 var httpReportURL string
@@ -21,9 +22,49 @@ var httpAESCrypto *crypto.AESCrypto // 新增：HTTP上报加密器
 
 // TrafficReportItem 流量报告项（压缩格式）
 type TrafficReportItem struct {
-	N string `json:"n"` // 服务名（name缩写）
-	U int64  `json:"u"` // 上行流量（up缩写）
-	D int64  `json:"d"` // 下行流量（down缩写）
+	N         string `json:"n"`
+	U         int64  `json:"u"`
+	D         int64  `json:"d"`
+	Stream    string `json:"stream,omitempty"`
+	Seq       int64  `json:"seq,omitempty"`
+	StartedAt int64  `json:"startedAt,omitempty"`
+}
+
+type trafficSampler struct {
+	service   string
+	stream    string
+	sequence  int64
+	startedAt int64
+	pending   *TrafficReportItem
+}
+
+func newTrafficSampler(service string, startedAt time.Time) *trafficSampler {
+	return &trafficSampler{service: service, stream: xid.New().String(), startedAt: startedAt.UnixMilli()}
+}
+
+func (s *trafficSampler) report(take func() (uint64, uint64), send func(TrafficReportItem) (bool, error)) error {
+	if s.pending == nil {
+		// The next interval's timestamp precedes both swaps. A byte collected
+		// before a rate edit cannot acquire the next interval's newer rate.
+		boundary := time.Now().UnixMilli()
+		input, output := take()
+		if input != 0 || output != 0 {
+			s.sequence++
+			s.pending = &TrafficReportItem{
+				N: s.service, U: int64(output), D: int64(input),
+				Stream: s.stream, Seq: s.sequence, StartedAt: s.startedAt,
+			}
+		}
+		s.startedAt = boundary
+	}
+	if s.pending == nil {
+		return nil
+	}
+	acknowledged, err := send(*s.pending)
+	if acknowledged {
+		s.pending = nil
+	}
+	return err
 }
 
 func SetHTTPReportURL(addr string, secret string) {

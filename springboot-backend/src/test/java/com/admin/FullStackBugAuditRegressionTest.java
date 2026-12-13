@@ -681,7 +681,7 @@ class FullStackBugAuditRegressionTest {
         ReflectionTestUtils.setField(controller, "inboundLineMapper", inboundLineMapper);
         ReflectionTestUtils.setField(controller, "accountPauseStore", accountPauseStore);
 
-        when(nodeService.count(any())).thenReturn(1);
+        when(nodeService.getOne(any())).thenReturn(new Node());
 
         // 短畸形服务名与负数流量不抛异常、不扣减已有流量
         Forward fw = new Forward();
@@ -698,7 +698,7 @@ class FullStackBugAuditRegressionTest {
         negativeDto.setN("10_30_0");
         negativeDto.setD(-500L);
         negativeDto.setU(-800L);
-        FlowDto scaled = ReflectionTestUtils.invokeMethod(controller, "filterFlowData", negativeDto, fw, 2);
+        FlowDto scaled = ReflectionTestUtils.invokeMethod(controller, "filterFlowData", negativeDto, tunnel, null);
         assertNotNull(scaled);
         assertEquals(0L, scaled.getD(), "严禁通过负数上报扣减累计流量");
         assertEquals(0L, scaled.getU(), "严禁通过负数上报扣减累计流量");
