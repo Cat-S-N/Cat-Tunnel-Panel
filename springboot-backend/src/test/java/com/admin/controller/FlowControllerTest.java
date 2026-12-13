@@ -77,7 +77,7 @@ class FlowControllerTest {
 
     @Test
     void uploadFlowDataRejectsUnknownSecret() {
-        when(nodeService.count(any())).thenReturn(0);
+        when(nodeService.getOne(any())).thenReturn(null);
 
         String result = controller.uploadFlowData("{\"n\":\"1_2_0\",\"u\":10,\"d\":20}", "bad-secret");
 
@@ -87,7 +87,7 @@ class FlowControllerTest {
 
     @Test
     void uploadFlowDataIgnoresWebApiHeartbeat() {
-        when(nodeService.count(any())).thenReturn(1);
+        when(nodeService.getOne(any())).thenReturn(new Node());
 
         String result = controller.uploadFlowData("{\"n\":\"web_api\",\"u\":100,\"d\":200}", "valid-secret");
 
@@ -97,7 +97,7 @@ class FlowControllerTest {
 
     @Test
     void uploadFlowDataThrowsOnBlankPayload() {
-        when(nodeService.count(any())).thenReturn(1);
+        when(nodeService.getOne(any())).thenReturn(new Node());
 
         assertThrows(IllegalArgumentException.class,
                 () -> controller.uploadFlowData("   ", "valid-secret"));
@@ -105,7 +105,7 @@ class FlowControllerTest {
 
     @Test
     void uploadFlowDataUpdatesForwardAndUserWithoutUserTunnelWhenZero() {
-        when(nodeService.count(any())).thenReturn(1);
+        when(nodeService.getOne(any())).thenReturn(new Node());
         Forward forward = new Forward();
         forward.setId(10L);
         forward.setUserId(20);

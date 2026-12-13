@@ -125,6 +125,10 @@ export const deleteSpeedLimit = (id: number) => Network.post("/speed-limit/delet
 export const createInbound = (data: any) => Network.post("/inbound/create", data);
 export const oneClickInbound = (nodeId: number, sni?: string) => Network.post("/inbound/one-click", { nodeId, sni });
 export const getInboundList = () => Network.post("/inbound/list", {}, { retryable: true });
+export const getRelayTrafficRatios = () =>
+  Network.post("/inbound/relay-traffic-ratio/list", {}, { retryable: true });
+export const updateRelayTrafficRatio = (data: { nodeId: number; landingId: number; trafficRatio: number | null }) =>
+  Network.post("/inbound/relay-traffic-ratio/update", data);
 export const deleteInbound = (id: number) => Network.post("/inbound/delete", { id });
 export const deleteInboundsByNode = (nodeId: number, relay?: boolean, landingId?: number) => Network.post("/inbound/delete-by-node", { nodeId, relay, landingId });
 export const assignInboundUser = (data: any) => Network.post("/inbound/assign", data);
