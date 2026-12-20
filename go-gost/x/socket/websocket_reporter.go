@@ -377,12 +377,29 @@ func isSingboxInstalled() bool {
 // 用 systemctl is-active,输出恰好是 "active" 才算跑着;
 // 没装 systemd 或没这个服务时命令会失败,一律当作没运行。
 func isSingboxRunning() bool {
-	out, err := exec.Command("systemctl", "is-active", "sing-box").Output()
-	if err != nil {
-		// is-active 对非 active 状态会返回非零退出码,这里不区分,统一视为未运行
-		return strings.TrimSpace(string(out)) == "active"
+	// is-active 在不同 systemd 版本及兼容实现中可能返回 "active (running)"
+	// 或带额外空白。只要首个状态词为 active 就认为服务正在运行。
+	out, err := exec.Command("systemctl", "is-active", "sing-box.service").CombinedOutput()
+	if isSystemdActiveOutput(string(out)) {
+		return true
 	}
-	return strings.TrimSpace(string(out)) == "active"
+	if err == nil {
+		return false
+	}
+	// 某些旧节点的 systemctl 不支持 is-active 的 service 别名，使用 status
+	// 输出兜底，兼容 "Active: active (running)" 格式。
+	status, _ := exec.Command("systemctl", "status", "sing-box.service", "--no-pager", "--plain").CombinedOutput()
+	return isSystemdActiveOutput(string(status))
+}
+
+func isSystemdActiveOutput(output string) bool {
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "active" || strings.HasPrefix(line, "active ") || strings.HasPrefix(line, "Active: active ") || line == "Active: active" {
+			return true
+		}
+	}
+	return false
 }
 
 // sendSystemInfo 发送系统信息
