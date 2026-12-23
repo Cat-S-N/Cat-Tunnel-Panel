@@ -407,13 +407,25 @@ func isSingboxRunning() *bool {
 				sub = strings.TrimSpace(value)
 			}
 		}
-		if active == "inactive" || active == "failed" || (active == "active" && sub != "") {
+		if active == "inactive" || active == "failed" || (active == "active" && (sub == "running" || sub == "exited")) {
 			running := active == "active" && sub == "running"
 			return &running
 		}
+		if active != "" {
+			return nil
+		}
+	} else if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 || out != "" || ctx.Err() != nil {
+		// fork/exec 失败（包括 EAGAIN）、信号或超时不能再用第二次探测覆盖。
+		return nil
 	}
 	// 兼容实现若只有 is-active，单独的 active 无法排除 active (exited)。
 	out, err = probe("is-active", "sing-box.service")
+	if err != nil {
+		exit, ok := err.(*exec.ExitError)
+		if !ok || exit.ExitCode() != 3 || ctx.Err() != nil {
+			return nil
+		}
+	}
 	running := false
 	switch out {
 	case "active (running)":

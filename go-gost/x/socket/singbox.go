@@ -26,8 +26,8 @@ import (
 )
 
 const (
-	installDir        = "/etc/gost" // 与 install.sh 的 INSTALL_DIR 一致,systemd WorkingDirectory 也是这
-	singboxVersion    = "1.13.12"   // 与 s-ui 内嵌的 sing-box 版本对齐,配置格式兼容
+	installDir         = "/etc/gost" // 与 install.sh 的 INSTALL_DIR 一致,systemd WorkingDirectory 也是这
+	singboxVersion     = "1.13.12"   // 与 s-ui 内嵌的 sing-box 版本对齐,配置格式兼容
 	singboxServiceUnit = "/etc/systemd/system/sing-box.service"
 )
 
@@ -205,8 +205,9 @@ func (w *WebSocketReporter) handleGenerateRealityKeypair(data interface{}) (map[
 }
 
 // parseRealityKeypair 解析 `sing-box generate reality-keypair` 的输出:
-//   PrivateKey: xxxx
-//   PublicKey: yyyy
+//
+//	PrivateKey: xxxx
+//	PublicKey: yyyy
 func parseRealityKeypair(out string) (priv, pub string) {
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
@@ -352,6 +353,15 @@ func writeSingboxConfig(cfg json.RawMessage) error {
 func reloadSingbox() error {
 	if err := ensureSingboxService(); err != nil {
 		return err
+	}
+	return restartConfiguredSingbox()
+}
+
+// 配置下发也可能来自定时补推。未知时返回失败让面板保留待补推标记，
+// 不能把探测失败当作停机。明确运行中仍须重启才能应用新配置。
+func restartConfiguredSingbox() error {
+	if isSingboxRunning() == nil {
+		return fmt.Errorf("无法确认 sing-box 服务状态，暂缓重启")
 	}
 	_ = exec.Command("systemctl", "enable", "sing-box").Run()
 	if out, err := exec.Command("systemctl", "restart", "sing-box").CombinedOutput(); err != nil {

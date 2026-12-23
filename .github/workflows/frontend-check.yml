@@ -101,3 +101,12 @@ jobs:
           go test -mod=mod -race -c -o "$traffic_test_dir/reporter.test" github.com/go-gost/x/service
           printf '{}\n' > "$traffic_test_dir/config.json"
           (cd "$traffic_test_dir" && ./reporter.test -test.v)
+
+      - name: Check child reaping and sing-box probes with race detection
+        working-directory: ./go-gost
+        run: |
+          test_dir=$(mktemp -d)
+          go test -mod=mod -race github.com/go-gost/x/internal/util/port
+          go test -mod=mod -race -c -o "$test_dir/socket.test" github.com/go-gost/x/socket
+          printf '{}\n' > "$test_dir/config.json"
+          (cd "$test_dir" && ./socket.test -test.run Singbox -test.v)
