@@ -291,6 +291,13 @@ class WebSocketServerTest {
         assertNull(WebSocketServer.getSingboxInstallErr(nodeId));
         assertTrue(adminMsgs.stream().anyMatch(m -> m.contains("memory_usage")));
 
+        assertNull(WebSocketServer.getSingboxRunning(nodeId));
+        ws.handleTextMessage(nodeSession, new TextMessage("{\"singbox_running\":false}"));
+        ws.handleTextMessage(nodeSession, new TextMessage("{\"requestId\":\"other\"}"));
+        assertEquals(Boolean.FALSE, WebSocketServer.getSingboxRunning(nodeId));
+        ws.handleTextMessage(nodeSession, new TextMessage("{\"singbox_running\":null}"));
+        assertNull(WebSocketServer.getSingboxRunning(nodeId));
+
         // 3. 空消息和非法 JSON 安全跳过
         assertDoesNotThrow(() -> ws.handleTextMessage(nodeSession, new TextMessage("   ")));
         assertDoesNotThrow(() -> ws.handleTextMessage(nodeSession, new TextMessage("not-json-at-all")));

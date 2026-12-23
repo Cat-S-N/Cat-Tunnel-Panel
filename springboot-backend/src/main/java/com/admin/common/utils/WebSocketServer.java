@@ -127,6 +127,10 @@ public class WebSocketServer extends TextWebSocketHandler {
     /** 节点断线 / 重新连上:上报的能力和 IPv6 都作废,等下次上报 */
     static void forgetReported(Long nodeId) {
         if (nodeId != null) {
+            singboxRunning.remove(nodeId);
+            singboxInstalled.remove(nodeId);
+            singboxInstalling.remove(nodeId);
+            singboxInstallErr.remove(nodeId);
             nodeCaps.remove(nodeId);
             nodeV6Addrs.remove(nodeId);
             v6GoneStreak.remove(nodeId);
@@ -485,8 +489,14 @@ public class WebSocketServer extends TextWebSocketHandler {
                                 singboxInstallErr.remove(Long.valueOf(id));
                             }
                         }
-                        if (info != null && info.containsKey("singbox_running")) {
-                            singboxRunning.put(Long.valueOf(id), info.getBooleanValue("singbox_running"));
+                        // 旧版或探测失败的完整心跳缺字段时状态未知，命令回复不改变状态。
+                        if (info != null && (info.containsKey("singbox_running") || info.containsKey("memory_usage"))) {
+                            Object running = info.get("singbox_running");
+                            if (running instanceof Boolean) {
+                                singboxRunning.put(Long.valueOf(id), (Boolean) running);
+                            } else {
+                                singboxRunning.remove(Long.valueOf(id));
+                            }
                         }
                         if (info != null) {
                             recordV6AndCaps(Long.valueOf(id), info);

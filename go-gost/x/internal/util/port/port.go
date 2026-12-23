@@ -1,6 +1,7 @@
 package port
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os/exec"
@@ -33,24 +34,17 @@ func ForceClosePortConnections(addr string) (err error) {
 		return nil
 	}
 
-	cmd := exec.Command("tcpkill", "-i", "any", "port", fmt.Sprintf("%d", port))
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	cmd := exec.CommandContext(ctx, "tcpkill", "-i", "any", "port", strconv.Itoa(port))
 	if err := cmd.Start(); err != nil {
+		cancel()
 		fmt.Printf("⚠️ 启动 tcpkill 失败: %v\n", err)
 		return nil
 	}
-
+	// 一次 Start 只有一个 Wait。自然退出立即回收，超时由 CommandContext 终止后回收。
 	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				fmt.Printf("⚠️ tcpkill goroutine panic recovered: %v\n", r)
-			}
-		}()
-		time.Sleep(2 * time.Second)
-		if cmd.Process != nil {
-			if err := cmd.Process.Kill(); err != nil {
-				fmt.Printf("⚠️ 终止 tcpkill 失败: %v\n", err)
-			}
-		}
+		defer cancel()
+		_ = cmd.Wait()
 	}()
 
 	fmt.Printf("✅ 正在断开端口 %d 上的所有连接...\n", port)
