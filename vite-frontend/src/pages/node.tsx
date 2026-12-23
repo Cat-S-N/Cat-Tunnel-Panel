@@ -47,7 +47,7 @@ interface Node {
   canSwitchListen?: boolean | null;
   ipv6Loading?: boolean;
   /** 该机 sing-box 是否在运行(节点上报);null/undefined = 还没上报过 */
-  singboxRunning?: boolean;
+  singboxRunning?: boolean | null;
   /** 该机装没装 sing-box。undefined = 老节点没上报这个字段,提示里两种情况都要提 */
   singboxInstalled?: boolean;
   /** 正在下载安装 sing-box(刚建完协议那一两分钟)。这时候不该报红 */
@@ -299,6 +299,7 @@ export default function NodePage() {
           return {
             ...node,
             connectionStatus: messageData === 1 ? 'online' : 'offline',
+            singboxRunning: undefined,
             systemInfo: messageData === 0 ? null : node.systemInfo
           };
         }
@@ -351,7 +352,9 @@ export default function NodePage() {
               // 节点在系统信息里顺带上报 sing-box 状态,这里实时更新
               singboxRunning: typeof systemInfo.singbox_running === 'boolean'
                 ? systemInfo.singbox_running
-                : node.singboxRunning,
+                : systemInfo.memory_usage !== undefined || "singbox_running" in systemInfo
+                  ? undefined
+                  : node.singboxRunning,
               systemInfo: {
                 cpuUsage: parseFloat(systemInfo.cpu_usage) || 0,
                 memoryUsage: parseFloat(systemInfo.memory_usage) || 0,
